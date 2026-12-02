@@ -1,6 +1,22 @@
 import { test, expect } from '@playwright/test';
 import { testSetup } from './frontent-test-utils.js';
 
+test('a refused reservation leaves no phantom task to recover or dismiss', async ({ page }) => {
+    await page.route('**/chat-completions/generation-jobs', route => route.fulfill({ status: 429 }));
+    await testSetup.awaitST({ page });
+    const result = await page.evaluate(async () => {
+        const { runVertexJob } = await import('./scripts/vertex-jobs.js');
+        const { getCurrentUserHandle } = await import('./scripts/user.js');
+        const key = 'linpeak.vertex.job.' + getCurrentUserHandle();
+        try {
+            await runVertexJob({}, { mainApi: 'openai' }, new AbortController().signal);
+        } catch (error) {
+            return [error.status, localStorage.getItem(key), document.getElementById('vertex_job_bar').hidden];
+        }
+    });
+    expect(result).toEqual([429, null, true]);
+});
+
 test('background preset consumes a completed streamed tool before tool execution', async ({ page }) => {
     const parts = [{ functionCall: { name: 'format_only', args: { body: 'synthetic prose' } } }];
     let starts = 0;
@@ -11,7 +27,7 @@ test('background preset consumes a completed streamed tool before tool execution
         if (path.endsWith('/generate')) { starts++; return route.fulfill({ status: 202 }); }
         if (path.endsWith('/result')) {
             const frame = { candidates: [{ content: { parts }, finishReason: 'STOP' }] };
-            return route.fulfill({ contentType: 'text/event-stream', body: 'data: ' + JSON.stringify(frame) + '\n\n' });
+            return route.fulfill({ contentType: 'text/event-stream', body: ':data: keepalive\r\ndata: ' + JSON.stringify(frame) + '\n\r\n' });
         }
         if (path.endsWith('/claim')) { claims++; return route.fulfill({ status: 204 }); }
         return route.fulfill({ json: { state: 'ready', stream: true, source: 'vertexai', model: 'gemini-4-carbon' } });

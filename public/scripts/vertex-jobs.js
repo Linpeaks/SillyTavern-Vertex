@@ -31,13 +31,13 @@ const element = id => document.getElementById(id);
 function pending() {
     try {
         const job = JSON.parse(localStorage.getItem(key()));
-        return job ? { mainApi: 'openai', source: 'vertexai', ...job } : null;
+        return job?.id ? { mainApi: 'openai', source: 'vertexai', ...job } : null;
     } catch { return null; }
 }
 function store(job) { localStorage.setItem(key(), JSON.stringify(job)); }
 function update(job, phase) {
     job.phase = phase;
-    if (pending()?.id === job.id) store(job);
+    if (job.id && pending()?.id === job.id) store(job);
 }
 function status(text) {
     const output = element('vertex_job_status');

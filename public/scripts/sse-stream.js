@@ -1,5 +1,6 @@
 import { power_user } from './power-user.js';
 import { delay } from './utils.js';
+import { createSseLineReader } from './util/sse-lines.js';
 
 // Symbol for not primary swipe error
 const NOT_PRIMARY = Symbol('not_primary_swipe');
@@ -9,73 +10,34 @@ const NOT_PRIMARY = Symbol('not_primary_swipe');
  */
 class EventSourceStream {
     constructor() {
-        const decoder = new TextDecoderStream('utf-8');
+        const decoder = new TextDecoderStream('utf-8', { ignoreBOM: true });
 
-        let streamBuffer = '';
+        let partialLine = '';
         let lastEventId = '';
+        let eventType = '';
+        let data = [];
 
-        function processChunk(controller) {
-            // Events are separated by two newlines
-            const events = streamBuffer.split(/\r\n\r\n|\r\r|\n\n/g);
-            if (events.length === 0) return;
-
-            // The leftover text to remain in the buffer is whatever doesn't have two newlines after it. If the buffer ended
-            // with two newlines, this will be an empty string.
-            streamBuffer = events.pop();
-
-            for (const eventChunk of events) {
-                let eventType = '';
-                // Split up by single newlines.
-                const lines = eventChunk.split(/\n|\r|\r\n/g);
-                let eventData = '';
-                for (const line of lines) {
-                    const lineMatch = /([^:]+)(?:: ?(.*))?/.exec(line);
-                    if (lineMatch) {
-                        const field = lineMatch[1];
-                        const value = lineMatch[2] || '';
-
-                        switch (field) {
-                            case 'event':
-                                eventType = value;
-                                break;
-                            case 'data':
-                                eventData += value;
-                                eventData += '\n';
-                                break;
-                            case 'id':
-                                // The ID field cannot contain null, per the spec
-                                if (!value.includes('\0')) lastEventId = value;
-                                break;
-                            // We do nothing for the `delay` type, and other types are explicitly ignored
-                        }
-                    }
-                }
-
-
-                // https://html.spec.whatwg.org/multipage/server-sent-events.html#dispatchMessage
-                // Skip the event if the data buffer is the empty string.
-                if (eventData === '') continue;
-
-                if (eventData[eventData.length - 1] === '\n') {
-                    eventData = eventData.slice(0, -1);
-                }
-
-                // Trim the *last* trailing newline only.
-                const event = new MessageEvent(eventType || 'message', { data: eventData, lastEventId });
-                controller.enqueue(event);
+        function processLine(line, controller) {
+            if (!line) {
+                if (data.length) controller.enqueue(new MessageEvent(eventType || 'message', { data: data.join('\n'), lastEventId }));
+                eventType = '';
+                data = [];
+                return;
             }
+            const colon = line.indexOf(':');
+            const field = colon < 0 ? line : line.slice(0, colon);
+            const value = colon < 0 ? '' : line.slice(line[colon + 1] === ' ' ? colon + 2 : colon + 1);
+            if (field === 'data') data.push(value);
+            if (field === 'event') eventType = value;
+            if (field === 'id' && !value.includes('\0')) lastEventId = value;
         }
 
-        const sseStream = new TransformStream({
-            transform(chunk, controller) {
-                streamBuffer += chunk;
-                processChunk(controller);
-            },
+        const transform = createSseLineReader(text => { partialLine += text; }, controller => {
+            processLine(partialLine, controller);
+            partialLine = '';
         });
+        this.readable = decoder.readable.pipeThrough(new TransformStream({ transform }));
 
-        decoder.readable.pipeThrough(sseStream);
-
-        this.readable = sseStream.readable;
         this.writable = decoder.writable;
     }
 }

@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
+import { createSseLineReader } from '../public/scripts/util/sse-lines.js';
 
 /**
  * Bounded, read-only SSE diagnostics. Never exposes content, names or signatures.
@@ -16,8 +17,7 @@ export function createVertexStreamObserver(maxEventChars = 1024 * 1024) {
     let data = [];
     let size = 0;
     let dropping = false;
-    let afterCR = false;
-    let firstCharacter = true;
+    const readLines = createSseLineReader(append, endLine);
 
     function dispatch(elapsedMs) {
         if (dropping) stats.skippedEvents++;
@@ -52,6 +52,17 @@ export function createVertexStreamObserver(maxEventChars = 1024 * 1024) {
         data = []; size = 0; dropping = false;
     }
 
+    function append(text) {
+        if (dropping || size + line.length + text.length > maxEventChars) {
+            dropping = true;
+            data = [];
+            // Keep just a nonempty marker so the next blank line ends the skipped event.
+            line = ' ';
+        } else {
+            line += text;
+        }
+    }
+
     function endLine(elapsedMs) {
         if (!line.length) dispatch(elapsedMs);
         else if (!dropping && (line === 'data' || line.startsWith('data:'))) {
@@ -64,16 +75,7 @@ export function createVertexStreamObserver(maxEventChars = 1024 * 1024) {
 
     return {
         write(chunk, elapsedMs) {
-            for (const character of decoder.write(chunk)) {
-                if (firstCharacter) { firstCharacter = false; if (character === '\uFEFF') continue; }
-                if (afterCR && character === '\n') { afterCR = false; continue; }
-                afterCR = character === '\r';
-                if (character === '\r' || character === '\n') endLine(elapsedMs);
-                else if (line.length <= maxEventChars) {
-                    line += character;
-                    if (line.length + size > maxEventChars) { dropping = true; data = []; }
-                }
-            }
+            readLines(decoder.write(chunk), elapsedMs);
         },
         summary() {
             return { ...stats, finishReasons: [...finishReasons], usage,

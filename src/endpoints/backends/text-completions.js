@@ -28,9 +28,11 @@ export const router = express.Router();
 async function parseOllamaStream(upstream, response) {
     if (!upstream.ok || !upstream.body) return forwardFetchResponse(upstream, response);
     response.setHeader('Content-Type', 'text/event-stream');
+    let completed = false;
     function frame(line) {
         const value = JSON.parse(line);
         if (value.error) throw new Error(String(value.error));
+        completed ||= value.done === true;
         return 'data: ' + JSON.stringify({ choices: [{ text: value.response || '', thinking: value.thinking || '' }] }) + '\n\n';
     }
     await pipeline(upstream.body.setEncoding('utf8'), async function* (chunks) {
@@ -43,6 +45,7 @@ async function parseOllamaStream(upstream, response) {
             }
         }
         if (pending.trim()) yield frame(pending);
+        if (!completed) throw new Error('Ollama disconnected before completing the reply.');
         yield 'data: [DONE]\n\n';
     }, response);
 }

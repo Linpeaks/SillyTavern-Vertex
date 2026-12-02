@@ -40,13 +40,17 @@ async function start(transport, body) {
     expect((await fetchModule.default(location + '/start?transport=' + transport, post(body))).status).toBe(202);
     return location;
 }
-async function result(location, format = 'json') {
+async function waitForState(location, state) {
     for (let n = 0; n < 100; n++) {
         const status = await (await fetchModule.default(location)).json();
-        if (status.state === 'ready') return (await fetchModule.default(location + '/result'))[format]();
+        if (status.state === state) return;
         await delay(10);
     }
-    throw new Error('No stored result');
+    throw new Error('Job did not reach ' + state);
+}
+async function result(location, format = 'json') {
+    await waitForState(location, 'ready');
+    return (await fetchModule.default(location + '/result'))[format]();
 }
 
 test.each([
@@ -72,6 +76,16 @@ test('Ollama preserves split UTF-8 tokens and multiple records from one read', a
         const events = (await result(location, 'text')).trim().split('\n\n').map(frame => frame.slice(6));
         expect(events.pop()).toBe('[DONE]');
         expect(events.map(frame => JSON.parse(frame).choices[0])).toEqual([{ text: '中', thinking: '' }, { text: '文', thinking: '想' }]);
+        expect(upstream).toHaveBeenCalledTimes(1);
+    } finally { await fetchModule.default(location, { method: 'DELETE' }); }
+});
+
+test('Ollama EOF without its final record cannot deliver a partial background reply', async () => {
+    upstream.mockResolvedValueOnce(new fetchModule.Response('{"response":"partial","done":false}\n'));
+    const location = await start('textgenerationwebui', { api_type: 'ollama', api_server: 'http://127.0.0.1:1', prompt: 'test', stream: true });
+    try {
+        await waitForState(location, 'failed');
+        expect((await fetchModule.default(location + '/result')).status).toBe(409);
         expect(upstream).toHaveBeenCalledTimes(1);
     } finally { await fetchModule.default(location, { method: 'DELETE' }); }
 });

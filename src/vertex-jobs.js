@@ -105,7 +105,7 @@ export function createGenerationJobsRouter(handlers) {
                 return res.status(409).json({ error: 'original_chat_changed' });
             }
         }
-        const job = { id: randomUUID(), owner, target, state: 'reserved', bytes: 0 };
+        const job = { id: randomUUID(), owner, target, state: 'reserved' };
         jobs.set(job.id, job);
         expire(job, 60000);
         res.status(201).json({ id: job.id, chatCompletionStart: true });

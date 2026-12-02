@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createSseLineReader } from '../public/scripts/util/sse-lines.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -139,7 +140,7 @@ test.each(signedToolModels)('%s round-trips a PDF, image and complete signed str
         ...references, ...media, ...geminiModels, oai_settings: settings, chat_completion_sources: constants.CHAT_COMPLETION_SOURCES,
         chatCompletionGenerateUrl: '/api/backends/chat-completions/generate',
         main_api: 'openai', model_list: [], custom_prompt_post_processing_types: converters.PROMPT_PROCESSING_TYPE,
-        TextDecoderStream, TransformStream, MessageEvent, AbortController, structuredClone,
+        createSseLineReader, TextDecoderStream, TransformStream, MessageEvent, AbortController, structuredClone,
         IGNORE_SYMBOL: Symbol('ignore'), system_message_types: { NARRATOR: 'narrator' }, character_names_behavior: { NONE: 'none' },
         selected_group: false, getMediaDisplay: () => null, getMediaIndex: () => null, tokenHandler: { countAsync: async () => 0 },
         fetch: (_path, options) => global.fetch(url + '/generate', options),
