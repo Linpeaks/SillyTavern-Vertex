@@ -53,6 +53,13 @@ start.sh
 **/jsconfig.json
 .npmignore
 .gemini
+/_claude
+/.claude
+/.agents
+/.codex
+/config.yaml
+/config.conf*
+/default/scaffold
 replit.nix
 .replit
 .nomedia

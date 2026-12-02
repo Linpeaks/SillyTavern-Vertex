@@ -14,3 +14,46 @@ access.log
 /public/scripts/extensions/third-party
 /colab
 .gemini
+/tests
+/test-results
+/AGENTS.md
+/VERTEX_GEMINI_INVESTIGATION_LOG.md
+/_claude
+/.claude
+/.agents
+/.codex
+/.env*
+/config.yaml
+/config.conf*
+/certs
+/default/scaffold
+/plugins/*
+!/plugins/package.json
+/docker/config
+/docker/data
+/docker/user
+/docker/extensions
+/docker/plugins
+/docker/dist
+/public/chats
+/public/characters
+/public/User Avatars
+/public/backgrounds
+/public/groups
+/public/group chats
+/public/worlds
+/public/user
+/public/themes
+/public/OpenAI Settings
+/public/KoboldAI Settings
+/public/NovelAI Settings
+/public/TextGen Settings
+/public/instruct
+/public/context
+/public/movingUI
+/public/QuickReplies
+/public/assets
+/public/settings.json
+/public/stats.json
+/public/css/user.css
+/public/css/bg_load.css
