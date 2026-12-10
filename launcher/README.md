@@ -1,9 +1,10 @@
 # Windows desktop launcher
 
-Double-click `SillyTavern.bat`, or the desktop shortcut **酒馆 SillyTavern**.
-The shortcut starts with its console minimized and opens the browser when the
-server is ready. Restore the console to read startup errors or press Ctrl+C to
-stop the server. Keep that console open while using SillyTavern.
+Double-click the desktop shortcut **酒馆 SillyTavern** to open a SillyTavern tab
+in the most recently used Windows Terminal window. If no Terminal window is
+open, the shortcut opens one. You can also run `SillyTavern.bat` directly.
+The launcher opens the browser when the server is ready. Keep the launch tab
+or console open to view logs and press Ctrl+C there to stop the server.
 
 The launcher uses the installed Node.js (20+) and existing dependencies. It reads
 the port from `config.yaml` and does not install packages or update the repository.
