@@ -162,7 +162,7 @@ export async function getMultimodalCaption(base64Img, prompt) {
     });
 
     if (!apiResult.ok) {
-        if (requestBody.google_use_flex) {
+        if (requestBody.google_use_flex || (requestBody.api === 'vertexai' && apiResult.status === 400)) {
             const error = await apiResult.json().catch(() => null);
             if (error?.message) throw new Error(translate(error.message));
         }

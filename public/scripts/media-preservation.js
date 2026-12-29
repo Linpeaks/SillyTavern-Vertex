@@ -1,10 +1,12 @@
-import { GEMINI_3_8_FLASH, isGemini4Model } from './gemini-models.js';
+import { GEMINI_3_8_FLASH, GEMINI_NANO_BANANA_3, isGemini4OrHelium } from './gemini-models.js';
 
 const IMAGE_PART_TYPES = ['image_url'];
+const VISUAL_PART_TYPES = ['image_url', 'video_url'];
 const MULTIMODAL_PART_TYPES = ['image_url', 'audio_url', 'video_url'];
 
 export function getGoogleProtectedMediaTypes(model) {
-    return isGemini4Model(model) || model === GEMINI_3_8_FLASH ? MULTIMODAL_PART_TYPES : IMAGE_PART_TYPES;
+    if (model === GEMINI_NANO_BANANA_3) return VISUAL_PART_TYPES;
+    return isGemini4OrHelium(model) || model === GEMINI_3_8_FLASH ? MULTIMODAL_PART_TYPES : IMAGE_PART_TYPES;
 }
 
 /**

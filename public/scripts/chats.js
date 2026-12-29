@@ -432,7 +432,7 @@ async function onFileAttach(fileList) {
     $('#file_form .file_name').text(name).attr('title', title);
     $('#file_form .file_size').text(humanFileSize(size)).attr('title', size);
     $('#pdf_attachment_mode_label').toggleClass('displayNone', ![...fileList].some(file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name)))
-        .attr('title', t`Send original PDFs via native Vertex AI with Gemini 4. The limit is ${NATIVE_PDF_LIMITS.fileBytes / 1e6} MB per file. Each request accepts up to ${NATIVE_PDF_LIMITS.files} files, ${NATIVE_PDF_LIMITS.pages} pages, and ${NATIVE_PDF_LIMITS.totalBytes / 1e6} MB total. Estimated ${NATIVE_PDF_LIMITS.estimatedTokensPerPage} tokens per page.`);
+        .attr('title', t`Send original PDFs via native Vertex AI with Gemini Helium or Gemini 4. The limit is ${NATIVE_PDF_LIMITS.fileBytes / 1e6} MB per file. Each request accepts up to ${NATIVE_PDF_LIMITS.files} files, ${NATIVE_PDF_LIMITS.pages} pages, and ${NATIVE_PDF_LIMITS.totalBytes / 1e6} MB total. Estimated ${NATIVE_PDF_LIMITS.estimatedTokensPerPage} tokens per page.`);
     $('#file_form').removeClass('displayNone');
     refreshComposerAttachments();
 
@@ -554,7 +554,7 @@ function embedMessageFile(messageId, messageBlock) {
         e.target.dataset.pdfMode = 'text';
         if ([...e.target.files].some(file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name))) {
             const select = $('<select>').append($('<option>').val('text').text(t`Extract text`),
-                $('<option>').val('native').text(t`Original PDF (Vertex Gemini 4)`));
+                $('<option>').val('native').text(t`Original PDF (Vertex Gemini)`));
             const result = await callGenericPopup($('<div>').append($('<p>').text(`PDF attachment mode (original: ${NATIVE_PDF_LIMITS.fileBytes / 1e6} MB per file, ${NATIVE_PDF_LIMITS.pages} pages total; context token limits also apply)`)).append(select), POPUP_TYPE.CONFIRM);
             if (result !== POPUP_RESULT.AFFIRMATIVE) { e.target.value = ''; return; }
             e.target.dataset.pdfMode = String(select.val());

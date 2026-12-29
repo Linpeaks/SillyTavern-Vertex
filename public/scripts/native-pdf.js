@@ -1,4 +1,4 @@
-import { isGemini4Model } from './gemini-models.js';
+import { isGemini4OrHelium } from './gemini-models.js';
 
 // Shared by browser and server. References survive text-only preset processing;
 // only the backend replaces them with PDF parts after prompt conversion.
@@ -8,7 +8,7 @@ import { isGemini4Model } from './gemini-models.js';
 export const NATIVE_PDF_LIMITS = Object.freeze({ fileBytes: 50_000_000, files: 16, pages: 3000,
     totalBytes: 100_000_000, requestBytes: 140_000_000, estimatedTokensPerPage: 1120 });
 export const NATIVE_PDF_SIZE_ERROR = 'SillyTavern accepts original PDFs up to 50 MB each. Compress or split the file yourself, or use Extract text. Files are not split automatically.';
-export const NATIVE_PDF_CONNECTION_ERROR = 'Original PDFs require native Vertex AI with Gemini 4 Argon, Carbon, Hydrogen, or Neon. Select Extract text for other connections.';
+export const NATIVE_PDF_CONNECTION_ERROR = 'Original PDFs require native Vertex AI with Gemini Helium or Gemini 4 Argon, Carbon, Hydrogen, or Neon. Select Extract text for other connections.';
 const markerPattern = /\[\[ST_NATIVE_PDF:([a-f0-9-]{36}):([a-f0-9]{64}):(\d{1,4})\]\]/g;
 
 /** @param {object} file @returns {string} Opaque reference, never file contents */
@@ -49,7 +49,7 @@ export function assertNativePdfReferences(expected, messages) {
 export function supportsNativePdf(settings) {
     return settings.chat_completion_source === 'vertexai' && !settings.reverse_proxy
         && ['full', 'express'].includes(settings.vertexai_auth_mode || 'express')
-        && isGemini4Model(settings.model || settings.vertexai_model);
+        && isGemini4OrHelium(settings.model || settings.vertexai_model);
 }
 
 /** @param {object} body @returns {object[]} Validated selected references */

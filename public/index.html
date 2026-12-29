@@ -2095,7 +2095,7 @@
                                             <input id="openai_request_images" type="checkbox" />
                                             <span>
                                                 <span data-i18n="Request inline images">Request inline images</span>
-                                                <i class="opacity50p fa-solid fa-circle-info" title="Gemini 2.5 Flash Image / Gemini 3 Pro Image"></i>
+                                                <i class="opacity50p fa-solid fa-circle-info" title="Nano Banana 3 / Gemini 3.1 Flash Image / Gemini 3 Pro Image / Gemini 2.5 Flash Image"></i>
                                             </span>
                                         </label>
                                         <div class="toggle-description justifyLeft marginBot5">
@@ -3311,11 +3311,13 @@
                             <div>
                                 <h4 data-i18n="Google Model">Google Model</h4>
                                 <select id="model_google_select">
-                                    <optgroup label="Gemini 4">
+                                    <optgroup label="Gemini">
+                                        <option value="gemini-helium" data-i18n="gemini-helium">gemini-helium</option>
                                         <option value="gemini-4-carbon">gemini-4-carbon</option>
                                         <option value="gemini-4-argon">gemini-4-argon</option>
                                         <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
                                         <option value="gemini-4-neon">gemini-4-neon</option>
+                                        <option value="gemini-nano-banana-3" data-i18n="gemini-nano-banana-3 (image)">gemini-nano-banana-3 (image)</option>
                                     </optgroup>
                                     <optgroup label="Gemini 3.8">
                                         <option value="gemini-3.8-flash">gemini-3.8-flash</option>
@@ -3497,11 +3499,13 @@
                                 <h4 data-i18n="Google Model">Google Model</h4>
                                 <select id="model_vertexai_select">
                                     <!-- data-mode="full" is for models that require a service account -->
-                                    <optgroup label="Gemini 4">
+                                    <optgroup label="Gemini">
+                                        <option value="gemini-helium" data-i18n="gemini-helium">gemini-helium</option>
                                         <option value="gemini-4-carbon">gemini-4-carbon</option>
                                         <option value="gemini-4-argon">gemini-4-argon</option>
                                         <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
                                         <option value="gemini-4-neon">gemini-4-neon</option>
+                                        <option value="gemini-nano-banana-3" data-i18n="gemini-nano-banana-3 (image)">gemini-nano-banana-3 (image)</option>
                                     </optgroup>
                                     <optgroup label="Gemini 3.8">
                                         <option value="gemini-3.8-flash">gemini-3.8-flash</option>
@@ -8151,7 +8155,7 @@
                             PDF
                             <select id="pdf_attachment_mode" aria-label="PDF attachment mode">
                                 <option value="text" data-i18n="Extract text">Extract text</option>
-                                <option value="native" data-i18n="Original PDF (Vertex Gemini 4)">Original PDF (Vertex Gemini 4)</option>
+                                <option value="native" data-i18n="Original PDF (Vertex Gemini)">Original PDF (Vertex Gemini)</option>
                             </select>
                         </label>
                         <button id="file_form_reset" type="reset" class="menu_button" title="Remove the file" data-i18n="[title]Remove the file">

@@ -30,9 +30,16 @@ for (const sourceName of ['vertexai', 'makersuite']) test(`Argon images require 
     expect(context.isImageInliningSupported()).toBe(false);
 });
 
-const nativeMediaModels = ['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash'];
+const nativeMediaModels = ['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium', 'gemini-3.8-flash'];
 
 for (const sourceName of ['vertexai', 'makersuite']) {
+    test(`Nano Banana 3 on ${sourceName} accepts images and video but no audio`, () => {
+        const { settings, context } = fixture(sourceName);
+        settings.google_model = settings.vertexai_model = 'gemini-nano-banana-3';
+        expect([context.isImageInliningSupported(), context.isVideoInliningSupported(), context.isAudioInliningSupported()]).toEqual([true, true, false]);
+        expect(getGoogleProtectedMediaTypes(settings.google_model)).toEqual(['image_url', 'video_url']);
+    });
+
     for (const model of nativeMediaModels) test(`${model} enables image, audio and video on ${sourceName} only with inline media`, () => {
         const { settings, context } = fixture(sourceName);
         settings.google_model = settings.vertexai_model = model;

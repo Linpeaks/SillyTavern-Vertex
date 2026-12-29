@@ -76,7 +76,7 @@ import { generateTextCompletion } from './text-completions.js';
 import { generateNovel } from '../novelai.js';
 import { generateHordeJob } from '../horde.js';
 import { validateNativePdfRequest, assertNativePdfReferences } from '../../../public/scripts/native-pdf.js';
-import { GEMINI_3_8_FLASH, VERTEX_FLEX_MAX_BYTES, VERTEX_FLEX_SIZE_ERROR, applyGoogleFlexTier, getGoogleFlexError, getVertexGeminiLocation, isGemini4Model, limitGeminiOutputTokens } from '../../../public/scripts/gemini-models.js';
+import { GEMINI_3_8_FLASH, GEMINI_NANO_BANANA_3, NANO_BANANA_IMAGE_REQUIRED, VERTEX_FLEX_MAX_BYTES, VERTEX_FLEX_SIZE_ERROR, applyGoogleFlexTier, getGoogleFlexError, getVertexGeminiLocation, isGemini4OrHelium, limitGeminiOutputTokens } from '../../../public/scripts/gemini-models.js';
 import { resolveNativePdfs } from '../../native-pdf.js';
 
 const API_OPENAI = 'https://api.openai.com/v1';
@@ -471,6 +471,14 @@ async function sendMakerSuiteRequest(request, response) {
         return response.status(400).send({ error: true, message: flexError });
     }
 
+    const nanoBanana = model === GEMINI_NANO_BANANA_3;
+    if (nanoBanana && !request.body.request_images) {
+        return response.status(400).send({ error: true, message: NANO_BANANA_IMAGE_REQUIRED });
+    }
+    if (useVertexAi && !request.body.reverse_proxy && regionError) {
+        return response.status(400).send({ error: true, message: regionError });
+    }
+
     let apiUrl;
     let apiKey;
 
@@ -503,15 +511,12 @@ async function sendMakerSuiteRequest(request, response) {
     }
 
     const stream = Boolean(request.body.stream);
-    if (useVertexAi && authType !== 'proxy' && regionError) {
-        return response.status(400).send({ error: true, message: regionError });
-    }
     const enableWebSearch = Boolean(request.body.enable_web_search);
     const requestImages = Boolean(request.body.request_images);
     const reasoningEffort = String(request.body.reasoning_effort);
     const includeReasoning = Boolean(request.body.include_reasoning);
-    const aspectRatio = String(request.body.request_image_aspect_ratio);
-    const imageSize = String(request.body.request_image_resolution);
+    const aspectRatio = String(request.body.request_image_aspect_ratio ?? '');
+    const imageSize = String(request.body.request_image_resolution ?? '');
     const isGemma3 = /gemma-3/.test(model);
     const isLearnLM = model.includes('learnlm');
 
@@ -540,12 +545,13 @@ async function sendMakerSuiteRequest(request, response) {
             'gemini-2.5-flash-image',
             'gemini-3-pro-image',
             'gemini-3.1-flash-image',
+            GEMINI_NANO_BANANA_3,
         ];
 
-        const isThinkingConfigModel = m => isGemini4Model(m) || (/^gemini-2.5-(flash|pro)/.test(m) && !/-image(-preview)?$/.test(m)) || (/^gemini-3[.\d]*-(flash|pro)/.test(m));
-        const isImageSizeModel = m => /^gemini-3/.test(m);
+        const isThinkingConfigModel = m => m === GEMINI_NANO_BANANA_3 || isGemini4OrHelium(m) || (/^gemini-2.5-(flash|pro)/.test(m) && !/-image(-preview)?$/.test(m)) || (/^gemini-3[.\d]*-(flash|pro)/.test(m));
+        const isImageSizeModel = m => m === GEMINI_NANO_BANANA_3 || /^gemini-3/.test(m);
         // https://ai.google.dev/gemini-api/docs/latest-model#api-changes-and-parameter-updates
-        const noSamplingModel = isGemini4Model(model) || model === GEMINI_3_8_FLASH || /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
+        const noSamplingModel = nanoBanana || isGemini4OrHelium(model) || model === GEMINI_3_8_FLASH || /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
 
         const noSearchModels = [
             'gemini-2.0-flash-lite',
@@ -564,6 +570,12 @@ async function sendMakerSuiteRequest(request, response) {
             delete generationConfig.topP;
             delete generationConfig.topK;
             delete generationConfig.candidateCount;
+        }
+
+        if (nanoBanana) {
+            delete generationConfig.seed;
+            delete generationConfig.responseSchema;
+            delete generationConfig.responseMimeType;
         }
 
         const enableImageModality = requestImages && imageGenerationModels.includes(model);
@@ -735,7 +747,7 @@ async function sendMakerSuiteRequest(request, response) {
                     return response.status(400).send({ error: true, message: 'Vertex AI Express requires a project ID for the us or eu region. Enter a project ID or select global.' });
                 }
                 // Existing Express project URLs for older models use the global hostname.
-                const projectHost = isGemini4Model(model) || model === GEMINI_3_8_FLASH ? host : 'https://aiplatform.googleapis.com';
+                const projectHost = isGemini4OrHelium(model) || model === GEMINI_3_8_FLASH ? host : 'https://aiplatform.googleapis.com';
                 url = projectId
                     ? `${projectHost}/v1/projects/${projectId}/locations/${region}/publishers/google/models/${model}:${responseType}?key=${keyParam}${stream ? '&alt=sse' : ''}`
                     : `${host}/v1/publishers/google/models/${model}:${responseType}?key=${keyParam}${stream ? '&alt=sse' : ''}`;

@@ -4,6 +4,13 @@
 
 Windows 使用 `SillyTavern.bat` 日常启动，停服后使用 `UpdateAndStart.bat` 更新。Vertex 流式传输、完整工具参数、图片和原始 PDF 均沿用个人版实现。
 
+## Gemini 聊天与出图
+
+在聊天补全中选择 Vertex AI 或 Google AI Studio。更新会保留已有的模型选择。
+
+- 选择 [`gemini-helium`（氦）](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium?hl=zh-cn) 可使用五档思考、工具调用和多模态输入。自动档交由模型决定，最低和最高分别对应 `MINIMAL` 与 `XHIGH`。单次回复上限为 65,536 个 token。原生 Vertex 支持 `global`、`us` 和 PDF 原件，Flex 仅在 AI Studio 可用。
+- 选择 [`gemini-nano-banana-3`](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) 后勾选“请求图片返回”，使用聊天内出图。Vertex 区域选 `global`。建议使用无需函数调用的预设。聊天出图沿用现有的分辨率和宽高比选项。
+
 ## 后台接收与断线恢复
 
 打开输入框上方的“附件与后台生成”，勾选“后台接收回复”。手机和平板默认开启。聊天补全支持各模型和连接（包括 Vertex Express、服务账号、代理和自定义兼容 API），文本补全、Kobold、AI Horde 和 NovelAI 也可后台接收。普通发送和重新生成可用。聊天补全和文本后端沿用原有流式设置，AI Horde 按任务编号等待。后台模式收齐后一次显示正文，想在前台逐字看时可关闭这个选项。

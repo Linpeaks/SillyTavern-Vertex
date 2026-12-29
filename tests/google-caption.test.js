@@ -69,11 +69,11 @@ function requestCaption(overrides) {
     });
 }
 
-describe.each(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon'])('%s Vertex captions', model => {
+describe.each(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium'])('%s Vertex captions', model => {
     test.each([
         ['global', 'aiplatform.googleapis.com'],
         ['us', 'aiplatform.us.rep.googleapis.com'],
-        ['eu', 'aiplatform.eu.rep.googleapis.com'],
+        ...(model === 'gemini-helium' ? [] : [['eu', 'aiplatform.eu.rep.googleapis.com']]),
     ])('posts once to the native %s endpoint and returns every final text part', async (region, host) => {
         const response = await requestCaption({
             model, vertexai_region: region, vertexai_auth_mode: 'express',
@@ -93,6 +93,14 @@ describe.each(['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini
     });
 });
 
+test('Helium captions reject eu before authentication or image upload', async () => {
+    const response = await requestCaption({ model: 'gemini-helium', vertexai_region: 'eu' });
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toMatch(/global or us/);
+    expect(readSecret).not.toHaveBeenCalled();
+    expect(upstreamFetch).not.toHaveBeenCalled();
+});
+
 test('keeps the proxy route and credentials independent of the native region check', async () => {
     const response = await requestCaption({
         vertexai_region: 'us-central1',
@@ -109,7 +117,7 @@ test('keeps the proxy route and credentials independent of the native region che
     expect(readSecret).not.toHaveBeenCalled();
 });
 
-test.each(['gemini-4-hydrogen', 'gemini-4-neon'])('%s preserves the no-caption error when AI Studio returns only thoughts and image data', async model => {
+test.each(['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium'])('%s preserves the no-caption error when AI Studio returns only thoughts and image data', async model => {
     upstreamFetch.mockResolvedValueOnce(new Response(JSON.stringify({
         candidates: [{ content: { parts: [parts[0], parts[2]] } }],
     })));
@@ -156,6 +164,7 @@ describe('Google caption Flex', () => {
 
     describe.each([
         ['google', 'gemini-4-neon'],
+        ['google', 'gemini-helium'],
         ['vertexai', 'gemini-3.8-flash'],
     ])('%s Flex opt-in and upstream errors', (api, model) => {
         test.each([undefined, false])('omits Flex settings with google_use_flex=%s', async google_use_flex => {
@@ -187,6 +196,7 @@ describe('Google caption Flex', () => {
 
     test.each([
         ['gemini-4-neon', 'global'],
+        ['gemini-helium', 'global'],
         ['gemini-2.5-pro', 'global'],
         ['gemini-3.8-flash', 'us-central1'],
     ])('rejects Vertex Flex for %s in %s before submitting', async (model, vertexai_region) => {

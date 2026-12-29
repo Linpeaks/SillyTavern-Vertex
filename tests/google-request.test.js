@@ -24,8 +24,9 @@ const source = fs.readFileSync(new URL('../src/endpoints/backends/chat-completio
 const handlerSource = source.match(/^async function sendMakerSuiteRequest\([^]*?^}/m)?.[0];
 if (!handlerSource) throw new Error('Google request handler not found');
 
-const xhighModels = ['gemini-4-hydrogen', 'gemini-4-neon'];
-const gemini4Models = ['gemini-4-argon', 'gemini-4-carbon', ...xhighModels];
+const gemini4Models = ['gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-4-neon'];
+const xhighModels = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-helium'];
+const unifiedModels = [...gemini4Models, 'gemini-helium'];
 
 async function makeRequest(sourceName, effort, includeThoughts, overrides = {}, result = null, expectedStatus = 200, upstreamStatus = 200) {
     const fetchMock = jest.fn(async () => new Response(JSON.stringify(result ?? {
@@ -85,7 +86,7 @@ async function makeRequest(sourceName, effort, includeThoughts, overrides = {}, 
 }
 
 describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', sourceName => {
-    test.each(gemini4Models)('%s preserves preset images after merging and builds one native Google image part', async model => {
+    test.each(unifiedModels)('%s preserves preset images after merging and builds one native Google image part', async model => {
         const data = Buffer.from('synthetic-image-bytes').toString('base64');
         const messages = converters.postProcessPrompt([
             { role: 'user', content: 'synthetic question' },
@@ -107,12 +108,14 @@ describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', s
         expect(response.value.responseContent.parts).toEqual([part]);
     });
 
-    describe.each(gemini4Models)('%s thinking levels', model => {
+    describe.each(unifiedModels)('%s thinking levels', model => {
         test.each([
             ['auto', undefined], ['min', 'LOW'], ['low', 'LOW'],
             ['medium', 'MEDIUM'], ['high', 'HIGH'], ['max', 'HIGH'],
         ])('sends the effective %s level with either thoughts setting', async (effort, level) => {
-            const expectedLevel = xhighModels.includes(model) && effort === 'max' ? 'XHIGH' : level;
+            let expectedLevel = level;
+            if (xhighModels.includes(model) && effort === 'max') expectedLevel = 'XHIGH';
+            if (model === 'gemini-helium' && effort === 'min') expectedLevel = 'MINIMAL';
             for (const includeThoughts of [false, true]) {
                 const { body } = await makeRequest(sourceName, effort, includeThoughts, { model });
                 expect(body.generationConfig.thinkingConfig).toEqual({
@@ -124,7 +127,7 @@ describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', s
     });
 
     test.each([
-        ['gemini-4-argon', 32_768], ['gemini-4-carbon', 32_768], ['gemini-4-hydrogen', 65_536], ['gemini-4-neon', 65_536],
+        ['gemini-4-argon', 32_768], ['gemini-4-carbon', 32_768], ['gemini-4-hydrogen', 65_536], ['gemini-4-neon', 65_536], ['gemini-helium', 65_536],
     ])('%s honors the streaming and direct REST output limits and omits fixed sampling parameters', async (model, nonStreamingCap) => {
         for (const stream of [false, true]) {
             const { body, url } = await makeRequest(sourceName, 'max', false, {
@@ -143,6 +146,38 @@ describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', s
             expect(endpoint.pathname).toBe(`${prefix}/models/${model}:${stream ? 'streamGenerateContent' : 'generateContent'}`);
             expect(endpoint.searchParams.get('alt')).toBe(stream ? 'sse' : null);
         }
+    });
+
+    test.each([
+        ['auto', undefined], ['min', 'MINIMAL'], ['low', 'MINIMAL'], ['medium', 'MEDIUM'], ['high', 'HIGH'], ['max', 'HIGH'],
+    ])('Nano Banana 3 requests inline images with %s reasoning and no unsupported parameters', async (effort, level) => {
+        const { body } = await makeRequest(sourceName, effort, false, {
+            model: 'gemini-nano-banana-3', request_images: true, request_image_resolution: '2K', request_image_aspect_ratio: '4:3',
+            tools: [{ type: 'function', function: { name: 'emit' } }], tool_choice: 'required',
+            temperature: 1, top_p: 0.8, top_k: 32, seed: 42, max_tokens: 100000,
+        });
+        expect(body.generationConfig).toEqual({
+            maxOutputTokens: 65536, responseModalities: ['text', 'image'], imageConfig: { imageSize: '2K', aspectRatio: '4:3' },
+            thinkingConfig: { includeThoughts: false, ...(level ? { thinkingLevel: level } : {}) },
+        });
+        expect(body).not.toHaveProperty('tools');
+        expect(body).not.toHaveProperty('toolConfig');
+    });
+
+    test('Nano Banana 3 requires the image option and omits unspecified image settings', async () => {
+        const model = 'gemini-nano-banana-3';
+        const { response } = await makeRequest(sourceName, 'auto', false, { model }, null, 400);
+        expect(response.value.message).toMatch(/inline images/i);
+        const { body } = await makeRequest(sourceName, 'auto', false, { model, request_images: true });
+        expect(body.generationConfig).not.toHaveProperty('imageConfig');
+    });
+
+    test('Nano Banana 3 returns an image-only response without requiring assistant text', async () => {
+        const image = { inlineData: { mimeType: 'image/png', data: 'c3ludGhldGlj' } };
+        const { response } = await makeRequest(sourceName, 'medium', false, {
+            model: 'gemini-nano-banana-3', request_images: true,
+        }, { candidates: [{ content: { parts: [image] }, finishReason: 'STOP' }] });
+        expect(response.value.responseContent.parts).toEqual([image]);
     });
 
     test.each(xhighModels)('%s keeps the requested lower output budget', async model => {
@@ -210,7 +245,7 @@ describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', s
         ] });
     });
 
-    test.each([...gemini4Models, 'gemini-3.8-flash'])('%s avoids a trailing model prefill', async model => {
+    test.each([...unifiedModels, 'gemini-3.8-flash'])('%s avoids a trailing model prefill', async model => {
         const messages = [{ role: 'user', content: 'synthetic prompt' }, { role: 'assistant', content: 'prefill text' }];
         const { body } = await makeRequest(sourceName, 'high', false, { model, messages });
         expect(body.contents.at(-1).role).toBe('user');
@@ -228,8 +263,8 @@ describe.each(['vertexai', 'makersuite'])('%s Google request thinking config', s
     });
 });
 
-describe.each(gemini4Models)('%s Vertex routing', model => {
-    test.each(['us', 'eu'])('uses the official %s multi-region hostname', async region => {
+describe.each(unifiedModels)('%s Vertex routing', model => {
+    test.each(model === 'gemini-helium' ? ['us'] : ['us', 'eu'])('uses the official %s multi-region hostname', async region => {
         const { url } = await makeRequest('vertexai', 'low', false, { model, vertexai_region: region });
         expect(url).toBe(`https://aiplatform.${region}.rep.googleapis.com/v1/projects/synthetic-project/locations/${region}/publishers/google/models/${model}:generateContent`);
     });
@@ -240,7 +275,19 @@ describe.each(gemini4Models)('%s Vertex routing', model => {
     });
 });
 
-test.each(['gemini-4-carbon', ...xhighModels])('%s rejects unsupported Vertex regions before any upstream request', async model => {
+test.each(['eu', 'us-central1'])('rejects Helium on %s without routing to another region', async vertexai_region => {
+    const { response } = await makeRequest('vertexai', 'min', true, { model: 'gemini-helium', vertexai_region }, null, 400);
+    expect(response.value.message).toMatch(/global or us/);
+});
+
+test('Nano Banana 3 defaults to global on Vertex and rejects multi-region endpoints', async () => {
+    const opts = { model: 'gemini-nano-banana-3', request_images: true };
+    const { url } = await makeRequest('vertexai', 'auto', false, { ...opts, vertexai_region: undefined });
+    expect(url).toContain('/locations/global/publishers/google/models/gemini-nano-banana-3:generateContent');
+    await makeRequest('vertexai', 'auto', false, { ...opts, vertexai_region: 'us' }, null, 400);
+});
+
+test.each(['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen'])('%s rejects unsupported Vertex regions before any upstream request', async model => {
     const { response } = await makeRequest('vertexai', 'low', false, { model, vertexai_region: 'us-central1' }, null, 400);
     expect(response.value.message).toMatch(/global, us, or eu/);
 });
@@ -253,6 +300,7 @@ test('Argon retains its regional Vertex connection', async () => {
 test.each([
     ['gemini-4-hydrogen', 'eu', 'aiplatform.eu.rep.googleapis.com'],
     ['gemini-4-neon', 'us', 'aiplatform.us.rep.googleapis.com'],
+    ['gemini-helium', 'us', 'aiplatform.us.rep.googleapis.com'],
     ['gemini-3.8-flash', 'asia-northeast1', 'asia-northeast1-aiplatform.googleapis.com'],
     ['gemini-2.5-flash', 'us-central1', 'aiplatform.googleapis.com'],
 ])('routes %s with a project-scoped Vertex API key', async (model, region, host) => {
@@ -266,12 +314,12 @@ test.each(['model_google_select', 'model_vertexai_select'])('%s includes each su
     const index = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     const options = index.split(`<select id="${id}">`)[1].split('</select>')[0];
     const values = [...options.matchAll(/<option\b[^>]*\bvalue="([^"]+)"/g)].map(match => match[1]);
-    for (const model of [...gemini4Models, 'gemini-3.8-flash']) {
+    for (const model of [...unifiedModels, 'gemini-3.8-flash', 'gemini-nano-banana-3']) {
         expect(values.filter(value => value === model)).toHaveLength(1);
     }
 });
 
-test.each(gemini4Models)('%s honors its unified context cap even when unlocked', model => {
+test.each(unifiedModels)('%s honors its unified context cap even when unlocked', model => {
     const frontend = fs.readFileSync(new URL('../public/scripts/openai.js', import.meta.url), 'utf8');
     const context = vm.createContext({ ...geminiModels, model_list: [{ id: model, inputTokenLimit: 2_000_000 }] });
     vm.runInContext(frontend.match(/^function getGeminiMaxContext\([^]*?^}/m)[0], context);
@@ -280,6 +328,12 @@ test.each(gemini4Models)('%s honors its unified context cap even when unlocked',
 });
 
 describe('Google chat Flex', () => {
+    test('Helium accepts Studio Flex while Nano Banana 3 does not', async () => {
+        const { body } = await makeRequest('makersuite', 'auto', false, { model: 'gemini-helium', google_use_flex: true });
+        expect(body.service_tier).toBe('flex');
+        await makeRequest('makersuite', 'auto', false, { model: 'gemini-nano-banana-3', google_use_flex: true, request_images: true }, null, 400);
+    });
+
     test.each([false, true])('uses a top-level AI Studio service tier with stream=%s', async stream => {
         const { body, headers, url } = await makeRequest('makersuite', 'low', false, {
             model: 'gemini-4-neon', google_use_flex: true, stream,
@@ -330,6 +384,7 @@ describe('Google chat Flex', () => {
 
     test.each([
         ['gemini-4-neon', 'global'],
+        ['gemini-helium', 'global'],
         ['gemini-2.5-pro', 'global'],
         ['gemini-3.8-flash', 'us-central1'],
     ])('rejects Vertex Flex for %s in %s before submitting', async (model, vertexai_region) => {

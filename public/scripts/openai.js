@@ -86,7 +86,7 @@ import { COMETAPI_IGNORE_PATTERNS, IGNORE_SYMBOL, MEDIA_DISPLAY, MEDIA_TYPE } fr
 import { syncNanoGptProvidersForModel, syncOpenRouterProvidersForModel, updateNanoGptProvidersWarning, updateOpenRouterProvidersWarning } from './textgen-models.js';
 import { getNativePdfReferences, assertNativePdfReferences, validateNativePdfRequest, estimateNativePdfTokens } from './native-pdf.js';
 import { getGoogleProtectedMediaTypes, mediaPartSignatures, assertMediaParts } from './media-preservation.js';
-import { GEMINI_3_8_FLASH, GEMINI_MILLION_TOKENS, getGoogleFlexError, isGemini4Model, limitGeminiOutputTokens } from './gemini-models.js';
+import { GEMINI_3_8_FLASH, GEMINI_MILLION_TOKENS, GEMINI_NANO_BANANA_3, NANO_BANANA_IMAGE_REQUIRED, NANO_BANANA_INPUT_TOKENS, getGoogleFlexError, getVertexGeminiLocation, isGemini4OrHelium, limitGeminiOutputTokens } from './gemini-models.js';
 
 export {
     openai_messages_count,
@@ -1576,10 +1576,11 @@ export async function prepareOpenAIMessages({
     const userSettings = promptManager.serviceSettings;
     const model = getChatCompletionModel(userSettings);
     const googleSource = [chat_completion_sources.VERTEXAI, chat_completion_sources.MAKERSUITE].includes(userSettings.chat_completion_source);
-    if (googleSource && (isGemini4Model(model) || model === GEMINI_3_8_FLASH)) {
+    if (googleSource && (isGemini4OrHelium(model) || model === GEMINI_3_8_FLASH || model === GEMINI_NANO_BANANA_3)) {
         const output = limitGeminiOutputTokens(model, userSettings.openai_max_tokens, userSettings.stream_openai && type !== 'quiet');
-        // 3.8 Flash has a separate input limit. Gemini 4 shares one budget across input and output.
-        const modelLimit = model === GEMINI_3_8_FLASH ? GEMINI_MILLION_TOKENS + Number(output) : GEMINI_MILLION_TOKENS;
+        // Helium and Gemini 4 share one budget across input and output.
+        const inputLimit = model === GEMINI_NANO_BANANA_3 ? NANO_BANANA_INPUT_TOKENS : GEMINI_MILLION_TOKENS;
+        const modelLimit = isGemini4OrHelium(model) ? inputLimit : inputLimit + Number(output);
         const context = Math.min(userSettings.openai_max_context, modelLimit);
         chatCompletion.setTokenBudget(context, output);
     } else {
@@ -2930,6 +2931,13 @@ export async function createGenerationParameters(settings, model, type, messages
     if ([chat_completion_sources.MAKERSUITE, chat_completion_sources.VERTEXAI].includes(settings.chat_completion_source)) {
         generate_data.max_tokens = limitGeminiOutputTokens(model, generate_data.max_tokens, stream);
         const isVertex = settings.chat_completion_source === chat_completion_sources.VERTEXAI;
+        if (model === GEMINI_NANO_BANANA_3 && !generate_data.request_images) {
+            throw new Error(translate(NANO_BANANA_IMAGE_REQUIRED));
+        }
+        if (isVertex && !settings.reverse_proxy) {
+            const { regionError } = getVertexGeminiLocation(model, settings.vertexai_region);
+            if (regionError) throw new Error(translate(regionError));
+        }
         if ((isVertex ? settings.vertexai_flex : settings.google_flex) === true) {
             const error = getGoogleFlexError(model, isVertex, settings.vertexai_region);
             if (error) throw new Error(translate(error));
@@ -5186,7 +5194,10 @@ export function updateGoogleFlexControl(id, model, isVertex, checked) {
  * @returns {number} Maximum context size in tokens
  */
 function getGeminiMaxContext(model, isUnlocked) {
-    if (isGemini4Model(model)) {
+    if (model === GEMINI_NANO_BANANA_3) {
+        return NANO_BANANA_INPUT_TOKENS;
+    }
+    if (isGemini4OrHelium(model)) {
         return GEMINI_MILLION_TOKENS;
     }
 
@@ -6380,9 +6391,9 @@ export function isImageInliningSupported() {
             );
         }
         case chat_completion_sources.MAKERSUITE:
-            return isGemini4Model(oai_settings.google_model) || visionSupportedModels.some(model => oai_settings.google_model.includes(model));
+            return isGemini4OrHelium(oai_settings.google_model) || oai_settings.google_model === GEMINI_NANO_BANANA_3 || visionSupportedModels.some(model => oai_settings.google_model.includes(model));
         case chat_completion_sources.VERTEXAI:
-            return isGemini4Model(oai_settings.vertexai_model) || visionSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
+            return isGemini4OrHelium(oai_settings.vertexai_model) || oai_settings.vertexai_model === GEMINI_NANO_BANANA_3 || visionSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
         case chat_completion_sources.CLAUDE:
             return visionSupportedModels.some(model => oai_settings.claude_model.includes(model));
         case chat_completion_sources.OPENROUTER:
@@ -6455,9 +6466,9 @@ export function isVideoInliningSupported() {
 
     switch (oai_settings.chat_completion_source) {
         case chat_completion_sources.MAKERSUITE:
-            return isGemini4Model(oai_settings.google_model) || videoSupportedModels.some(model => oai_settings.google_model.includes(model));
+            return isGemini4OrHelium(oai_settings.google_model) || oai_settings.google_model === GEMINI_NANO_BANANA_3 || videoSupportedModels.some(model => oai_settings.google_model.includes(model));
         case chat_completion_sources.VERTEXAI:
-            return isGemini4Model(oai_settings.vertexai_model) || videoSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
+            return isGemini4OrHelium(oai_settings.vertexai_model) || oai_settings.vertexai_model === GEMINI_NANO_BANANA_3 || videoSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
         case chat_completion_sources.OPENROUTER:
             return (Array.isArray(model_list) && model_list.find(m => m.id === oai_settings.openrouter_model)?.architecture?.input_modalities?.includes('video'));
         case chat_completion_sources.ZAI:
@@ -6497,9 +6508,9 @@ export function isAudioInliningSupported() {
         case chat_completion_sources.OPENAI:
             return audioSupportedModels.some(model => oai_settings.openai_model.includes(model));
         case chat_completion_sources.MAKERSUITE:
-            return isGemini4Model(oai_settings.google_model) || audioSupportedModels.some(model => oai_settings.google_model.includes(model));
+            return isGemini4OrHelium(oai_settings.google_model) || audioSupportedModels.some(model => oai_settings.google_model.includes(model));
         case chat_completion_sources.VERTEXAI:
-            return isGemini4Model(oai_settings.vertexai_model) || audioSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
+            return isGemini4OrHelium(oai_settings.vertexai_model) || audioSupportedModels.some(model => oai_settings.vertexai_model.includes(model));
         case chat_completion_sources.OPENROUTER:
             return (Array.isArray(model_list) && model_list.find(m => m.id === oai_settings.openrouter_model)?.architecture?.input_modalities?.includes('audio'));
         case chat_completion_sources.CUSTOM:

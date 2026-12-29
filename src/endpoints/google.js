@@ -155,6 +155,8 @@ export function getProjectIdFromServiceAccount(serviceAccount) {
     return projectId;
 }
 
+class VertexRegionError extends Error {}
+
 /**
  * Generates Google API URL and headers based on request configuration
  * @param {express.Request} request Express request object
@@ -174,12 +176,11 @@ export async function getGoogleApiConfig(request, model, endpoint = 'generateCon
     };
 
     if (useVertexAi) {
-        // Get authentication for Vertex AI
-        const { authHeader, authType } = await getVertexAIAuth(request);
         const { region, host, isMultiRegion, regionError } = getVertexGeminiLocation(model, request.body.vertexai_region);
-        if (authType !== 'proxy' && regionError) {
-            throw new Error(regionError);
+        if (!request.body.reverse_proxy && regionError) {
+            throw new VertexRegionError(regionError);
         }
+        const { authHeader, authType } = await getVertexAIAuth(request);
 
         if (authType === 'express') {
             // Express mode: use API key parameter
@@ -301,6 +302,9 @@ router.post('/caption-image', async (request, response) => {
 
         return response.json({ caption });
     } catch (error) {
+        if (error instanceof VertexRegionError) {
+            return response.status(400).send({ error: true, message: error.message });
+        }
         console.error(error);
         response.status(500).send('Internal server error');
     }

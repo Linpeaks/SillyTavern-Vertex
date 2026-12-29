@@ -37,6 +37,7 @@ const signedToolModels = [
     ['gemini-4-carbon', 'HIGH', undefined],
     ['gemini-4-hydrogen', 'XHIGH', 'synthetic-hydrogen-provider-id'],
     ['gemini-4-neon', 'XHIGH', 'synthetic-neon-provider-id'],
+    ['gemini-helium', 'XHIGH', 'synthetic-helium-provider-id'],
 ];
 
 async function* streamedToolEvents(providerId) {

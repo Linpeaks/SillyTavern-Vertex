@@ -1,4 +1,5 @@
 import { DOMPurify } from '../lib.js';
+import { GEMINI_NANO_BANANA_3 } from './gemini-models.js';
 
 import { addOneMessage, chat, event_types, eventSource, getGeneratingApi, getGeneratingModel, main_api, saveChatConditional, system_avatar, systemUserName } from '../script.js';
 import { chat_completion_sources, custom_prompt_post_processing_types, getChatCompletionModel, model_list, oai_settings } from './openai.js';
@@ -619,6 +620,10 @@ export class ToolManager {
         model = model ?? getChatCompletionModel(settings);
 
         if (main_api !== 'openai' || !settings.function_calling) {
+            return false;
+        }
+
+        if (model === GEMINI_NANO_BANANA_3 && [chat_completion_sources.MAKERSUITE, chat_completion_sources.VERTEXAI].includes(settings.chat_completion_source)) {
             return false;
         }
 

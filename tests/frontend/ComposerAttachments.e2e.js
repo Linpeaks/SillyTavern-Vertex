@@ -11,6 +11,30 @@ test.beforeEach(async ({ page }) => {
     await testSetup.awaitST({ page });
 });
 
+for (const [source, picker] of [['vertexai', '#model_vertexai_select'], ['makersuite', '#model_google_select']]) {
+    test(`${source} offers Helium and Nano Banana 3 with separate chat and image controls`, async ({ page }) => {
+        await expect(page.locator(`${picker} option[value="gemini-helium"]`)).toHaveCount(1);
+        await expect(page.locator(`${picker} option[value="gemini-nano-banana-3"]`)).toHaveCount(1);
+        const result = await page.evaluate(async source => {
+            const { changeMainAPI } = await import('./script.js');
+            const { oai_settings, createGenerationParameters } = await import('./scripts/openai.js');
+            const { ToolManager } = await import('./scripts/tool-calling.js');
+            changeMainAPI('openai');
+            const settings = { ...oai_settings, chat_completion_source: source, vertexai_region: 'global',
+                reverse_proxy: '', vertexai_flex: false, google_flex: false, openai_max_tokens: 100000,
+                reasoning_effort: 'min', stream_openai: true, function_calling: true, custom_prompt_post_processing: 'merge_tools' };
+            async function prepare(model, images) {
+                const config = { ...settings, google_model: model, vertexai_model: model, request_images: images };
+                const { generate_data: payload } = await createGenerationParameters(config, model, 'normal', [{ role: 'user', content: 'test' }]);
+                return [payload.model, payload.max_tokens, payload.reasoning_effort, payload.request_images,
+                    ToolManager.isToolCallingSupported(config, model)];
+            }
+            return [await prepare('gemini-helium', false), await prepare('gemini-nano-banana-3', true)];
+        }, source);
+        expect(result).toEqual([['gemini-helium', 65536, 'min', false, true], ['gemini-nano-banana-3', 65536, 'min', true, false]]);
+    });
+}
+
 test('turn image scope leaves saved history, PDFs and the selected video intact', async ({ page }) => {
     const result = await page.evaluate(async () => {
         const { applyTurnImageScope } = await import('./scripts/composer-attachments.js');

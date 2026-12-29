@@ -852,6 +852,13 @@ public/scripts/openai.js:3237 的 `filter(...).map(...)[0]` 只取同一候选�
 - npm 发布包排除测试、开发调查记录和本地配置目录。Docker 构建上下文同步排除本机配置和助手目录。干净源码配合同一 npm 打包检查，压缩包约从 36.48 MiB 降至 31.73 MiB，测试条目从 71 个降至 0 个。模拟本地文件均未进入包，核心入口、默认配置、插件清单、字体和许可证均在包内。源码中的测试目录从 71 个文件降至 70 个；增加针对截断和任务失败的断言后，测试源码净增 1,279 字节。
 - 个人版号更新为 0.4.3。全量浏览器检查共 574 项通过，宏词法器已有的 13 项输出修饰符测试保持跳过。35 个 Jest 套件共 782 项通过，15 项隔离 Termux 管理检查通过。另对 300 组合成流逐块比较新旧服务端观察器摘要，全部一致。没有测量实体手机帧率、真实模型延迟或构建 Docker 镜像。发布限个人 main 和其 Termux 更新源，原有三份本地文档修改单独保留。
 
+## 034 · 2026-12-29 19:04（Asia/Shanghai）· Linpeak 0.4.4 Gemini Helium 与 Nano Banana 3
+
+- 按用户要求同步 Windows 与 Termux 的 Gemini 模型支持。保留现有模型选择、预设、工具调用和传输方式。依据 [Helium 开发指南](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-helium)、[AI Studio Flex](https://aistudio.google.com/docs/flex-inference?generate-content=true) 及 [Nano Banana 3 规格](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) 核对模型 ID 和参数。
+- 聊天补全和图片描述增加 `gemini-helium`。原生 Vertex 区域为 global、us。适配五档思考、统一上下文、单次回复上限、签名、预填限制、多模态附件和原生 Vertex PDF。AI Studio 可选择 Flex。不自动续写或重发。
+- 聊天内出图增加 `gemini-nano-banana-3`。保留显式请求图片选项，适配三档思考、图片和视频输入、分辨率、宽高比与图片单独返回。排除不支持的采样、种子、自定义工具和结构化输出参数。原生 Vertex 仅支持 global。
+- 更新中英文界面、README 和回归用例。35 个 Jest 套件 846 项通过，含 65 秒空闲连接检查。浏览器全套 576 项通过，原有 13 项跳过。最后一次图片描述区域提示调整后，独立复测 23 项附件与后台任务用例通过。ESLint 和 15 项隔离 Termux 管理测试通过。模拟测试不代表真实模型准入或出图。
+
 ## 附录：初始调查可复现诊断
 
 在工作区根目录，将对应 JavaScript 块通过 PowerShell 单引号 here-string 管道交给 node --input-type=module。所有凭据、项目 ID 和正文均为合成占位符。基线脚本会开启一次短暂 localhost 服务，其余模拟请求不会联网。

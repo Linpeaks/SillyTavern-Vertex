@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getConfigValue, tryParse } from './util.js';
-import { GEMINI_3_8_FLASH, GEMINI_4_HYDROGEN, GEMINI_4_NEON, isGemini4Model } from '../public/scripts/gemini-models.js';
+import { GEMINI_3_8_FLASH, GEMINI_4_HYDROGEN, GEMINI_4_NEON, GEMINI_HELIUM, GEMINI_NANO_BANANA_3, isGemini4OrHelium } from '../public/scripts/gemini-models.js';
 
 const PROMPT_PLACEHOLDER = getConfigValue('promptPlaceholder', 'Let\'s get started.');
 
@@ -455,8 +455,8 @@ export function convertGooglePrompt(messages, model, useSysPrompt, names) {
     const toolCallsById = new Map();
 
     // https://ai.google.dev/gemini-api/docs/latest-model#prefilled-model-turn-validation
-    const isGemini4 = isGemini4Model(model);
-    const noPrefillModel = isGemini4 || model === GEMINI_3_8_FLASH || /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
+    const preserveSignedParts = isGemini4OrHelium(model) || model === GEMINI_NANO_BANANA_3;
+    const noPrefillModel = preserveSignedParts || model === GEMINI_3_8_FLASH || /gemini-3\.[67]-flash|gemini-3\.5-flash-lite/.test(model);
 
     const contents = [];
     messages.forEach((message, index) => {
@@ -580,7 +580,7 @@ export function convertGooglePrompt(messages, model, useSysPrompt, names) {
 
         // https://ai.google.dev/gemini-api/docs/gemini-3#migrating_from_other_models
         // Inject stored thought signatures, or fall back to bypass magic for Gemini 3
-        if (isGemini4 && enableThoughtSignatures && message.role === 'model' && message.signature) {
+        if (preserveSignedParts && enableThoughtSignatures && message.role === 'model' && message.signature) {
             const textPart = parts.findLast(part => typeof part.text === 'string');
             if (textPart) {
                 textPart.thoughtSignature = message.signature;
@@ -610,7 +610,7 @@ export function convertGooglePrompt(messages, model, useSysPrompt, names) {
         // merge consecutive messages with the same role
         if (index > 0 && message.role === contents[contents.length - 1].role) {
             const previousParts = contents[contents.length - 1].parts;
-            if (isGemini4 && (parts.some(part => part.thoughtSignature) || previousParts.some(part => part.thoughtSignature))) {
+            if (preserveSignedParts && (parts.some(part => part.thoughtSignature) || previousParts.some(part => part.thoughtSignature))) {
                 // Keep signed text and function calls in their original order and parts.
                 previousParts.push(...parts);
                 return;
@@ -1188,18 +1188,19 @@ export function calculateClaudeBudgetTokens(maxTokens, reasoningEffort, stream, 
  * @returns {number|string|null} Budget tokens
  */
 export function calculateGoogleBudgetTokens(maxTokens, reasoningEffort, model) {
-    // Gemini 4 uses levels, and Medium maps directly to MEDIUM.
-    if (isGemini4Model(model)) {
+    // These models accept named thinking levels, never a numeric thinkingBudget.
+    if (isGemini4OrHelium(model) || model === GEMINI_NANO_BANANA_3) {
         switch (reasoningEffort) {
             case REASONING_EFFORT.min:
+                return model === GEMINI_HELIUM || model === GEMINI_NANO_BANANA_3 ? 'MINIMAL' : 'LOW';
             case REASONING_EFFORT.low:
-                return 'LOW';
+                return model === GEMINI_NANO_BANANA_3 ? 'MINIMAL' : 'LOW';
             case REASONING_EFFORT.medium:
                 return 'MEDIUM';
             case REASONING_EFFORT.high:
                 return 'HIGH';
             case REASONING_EFFORT.max:
-                return model === GEMINI_4_HYDROGEN || model === GEMINI_4_NEON ? 'XHIGH' : 'HIGH';
+                return model === GEMINI_4_HYDROGEN || model === GEMINI_4_NEON || model === GEMINI_HELIUM ? 'XHIGH' : 'HIGH';
             default:
                 return null;
         }
