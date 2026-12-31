@@ -17,6 +17,43 @@ test('a refused reservation leaves no phantom task to recover or dismiss', async
     expect(result).toEqual([429, null, true]);
 });
 
+test('a delayed welcome refresh cannot replace a new temporary chat or change its job anchor', async ({ page }) => {
+    await testSetup.awaitST({ page });
+    await page.waitForFunction(async () => {
+        const { eventSource, event_types } = await import('./scripts/events.js');
+        return eventSource.autoFireLastArgs.has(event_types.APP_READY);
+    });
+    const result = await page.evaluate(async () => {
+        const core = await import('./script.js');
+        const { openWelcomeScreen } = await import('./scripts/welcome-screen.js');
+        const { captureGenerationOrigin } = await import('./scripts/vertex-jobs.js');
+        const started = Promise.withResolvers();
+        const release = Promise.withResolvers();
+        const fetch = window.fetch;
+        window.fetch = async (url, options) => {
+            if (url !== '/api/chats/recent') return fetch(url, options);
+            started.resolve();
+            await release.promise;
+            return Response.json([]);
+        };
+        try {
+            const loading = openWelcomeScreen({ force: true });
+            await started.promise;
+            await core.newAssistantChat({ temporary: true });
+            const original = captureGenerationOrigin();
+            release.resolve();
+            await loading;
+            const current = captureGenerationOrigin();
+            return { sameAnchor: current.anchor === original.anchor, sameChat: current.chat === original.chat,
+                messages: core.chat.length, welcome: !!document.querySelector('#chat .welcomePanel') };
+        } finally {
+            release.resolve();
+            window.fetch = fetch;
+        }
+    });
+    expect(result).toEqual({ sameAnchor: true, sameChat: true, messages: 1, welcome: false });
+});
+
 test('background preset consumes a completed streamed tool before tool execution', async ({ page }) => {
     const parts = [{ functionCall: { name: 'format_only', args: { body: 'synthetic prose' } } }];
     let starts = 0;

@@ -229,21 +229,24 @@ export async function openWelcomeScreen({ force = false, expand = false } = {}) 
         return;
     }
 
+    // The welcome screen and a temporary chat both have no file name.
+    // A late response must not replace messages or move the pending reply's anchor.
+    const initialLength = chat.length;
+    const initialTail = chat.at(-1);
     const recentChats = await getRecentChats();
-    const chatAfterFetch = getCurrentChatId();
-    if (chatAfterFetch !== currentChatId) {
-        console.debug('Chat changed while fetching recent chats.');
+    const panel = await createWelcomePanel(recentChats, expand);
+    await unshallowPermanentAssistant();
+    if (getCurrentChatId() !== currentChatId || chat.length !== initialLength || chat.at(-1) !== initialTail) {
         return;
     }
 
-    if (chatAfterFetch === undefined && force) {
+    if (force) {
         console.debug('Forcing welcome screen open.');
         chat.splice(0, chat.length);
         $('#chat').empty();
     }
 
-    await sendWelcomePanel(recentChats, expand);
-    await unshallowPermanentAssistant();
+    if (panel) document.getElementById('chat').append(panel);
     sendAssistantMessage();
     sendWelcomePrompt();
 }
@@ -308,11 +311,11 @@ function sendWelcomePrompt() {
 }
 
 /**
- * Sends the welcome panel to the chat.
+ * Prepares a detached welcome panel for the current chat.
  * @param {RecentChat[]} chats List of recent chats
  * @param {boolean} [expand=false] If true, expands the recent chats section
  */
-async function sendWelcomePanel(chats, expand = false) {
+async function createWelcomePanel(chats, expand = false) {
     try {
         const chatElement = document.getElementById('chat');
         const sendTextArea = document.getElementById('send_textarea');
@@ -457,14 +460,14 @@ async function sendWelcomePanel(chats, expand = false) {
                 await refreshWelcomeScreen({ flashChat: recentChat });
             });
         });
-        chatElement.append(fragment.firstChild);
         if (expand) {
-            chatElement.querySelectorAll('button.showMoreChats').forEach((button) => {
+            fragment.querySelectorAll('button.showMoreChats').forEach((button) => {
                 if (button instanceof HTMLButtonElement) {
                     button.click();
                 }
             });
         }
+        return fragment.firstElementChild;
     } catch (error) {
         console.error('Welcome screen error:', error);
     }
