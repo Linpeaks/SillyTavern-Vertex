@@ -609,6 +609,7 @@ export function initVertexJobs(applyRecovered) {
         }
     }
     element('vertex_job_open').onclick = () => reconnect(true);
+    element('linpeak_transfer').onclick = async () => (await import('./chat-transfer.js')).transferChat();
     for (const event of [event_types.APP_READY, event_types.CHAT_CHANGED, event_types.CHATCOMPLETION_MODEL_CHANGED]) {
         eventSource.on(event, () => { if (!document.hidden) void reconnect(); });
     }

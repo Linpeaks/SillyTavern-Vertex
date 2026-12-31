@@ -1,3 +1,4 @@
+import { installComposerDrafts } from './composer-drafts.js';
 import { DOMPurify, Bowser } from '../lib.js';
 
 import {
@@ -43,6 +44,7 @@ import { Popup } from './popup.js';
 import { accountStorage } from './util/AccountStorage.js';
 import { getCurrentUserHandle } from './user.js';
 import { kai_settings } from './kai-settings.js';
+import { event_types } from './events.js';
 
 var RPanelPin = document.getElementById('rm_button_panel_pin');
 var LPanelPin = document.getElementById('lm_button_panel_pin');
@@ -447,26 +449,6 @@ function OpenNavPanels() {
     }
 }
 
-const getUserInputKey = () => getCurrentUserHandle() + '_userInput';
-
-function restoreUserInput() {
-    if (!power_user.restore_user_input) {
-        console.debug('restoreUserInput disabled');
-        return;
-    }
-
-    const userInput = localStorage.getItem(getUserInputKey());
-    if (userInput) {
-        $('#send_textarea').val(userInput)[0].dispatchEvent(new Event('input', { bubbles: true }));
-    }
-}
-
-function saveUserInput() {
-    const userInput = String($('#send_textarea').val());
-    localStorage.setItem(getUserInputKey(), userInput);
-    console.debug('User Input -- ', userInput);
-}
-const saveUserInputDebounced = debounce(saveUserInput);
 
 // Make the DIV element draggable:
 
@@ -886,8 +868,6 @@ export function initRossMods() {
     }
 
     sendTextArea.addEventListener('input', () => {
-        saveUserInputDebounced();
-
         if (cssAutofit) {
             // Unset modifications made with a manual resize
             sendTextArea.style.height = 'auto';
@@ -903,7 +883,7 @@ export function initRossMods() {
         else autoFitSendTextArea();
     });
 
-    restoreUserInput();
+    installComposerDrafts(sendTextArea, { eventSource, event_types, getCurrentUserHandle, power_user });
 
     // Swipe gestures (see: https://www.npmjs.com/package/swiped-events)
     document.addEventListener('swiped-left', function (e) {
