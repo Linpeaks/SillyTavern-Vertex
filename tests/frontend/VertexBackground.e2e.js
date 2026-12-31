@@ -54,48 +54,68 @@ test('a delayed welcome refresh cannot replace a new temporary chat or change it
     expect(result).toEqual({ sameAnchor: true, sameChat: true, messages: 1, welcome: false });
 });
 
-test('background preset consumes a completed streamed tool before tool execution', async ({ page }) => {
-    const parts = [{ functionCall: { name: 'format_only', args: { body: 'synthetic prose' } } }];
-    let starts = 0;
-    let claims = 0;
-    await page.route(/\/chat-completions\/(?:generation-jobs|generate\?backgroundJob=)/, route => {
-        const path = new URL(route.request().url()).pathname;
-        if (path.endsWith('/generation-jobs')) return route.fulfill({ status: 201, json: { id: 'preset-test', chatCompletionStart: true } });
-        if (path.endsWith('/generate')) { starts++; return route.fulfill({ status: 202 }); }
-        if (path.endsWith('/result')) {
-            const frame = { candidates: [{ content: { parts }, finishReason: 'STOP' }] };
-            return route.fulfill({ contentType: 'text/event-stream', body: ':data: keepalive\r\ndata: ' + JSON.stringify(frame) + '\n\r\n' });
-        }
-        if (path.endsWith('/claim')) { claims++; return route.fulfill({ status: 204 }); }
-        return route.fulfill({ json: { state: 'ready', stream: true, source: 'vertexai', model: 'gemini-4-carbon' } });
-    });
-    await testSetup.awaitST({ page });
-    await page.waitForFunction(async () => {
-        const { eventSource, event_types } = await import('./scripts/events.js');
-        return eventSource.autoFireLastArgs.has(event_types.APP_READY);
-    });
-    const result = await page.evaluate(async () => {
-        const core = await import('./script.js');
-        const { oai_settings, sendOpenAIRequest } = await import('./scripts/openai.js');
-        await core.newAssistantChat({ temporary: true });
-        core.changeMainAPI('openai');
-        Object.assign(oai_settings, { chat_completion_source: 'vertexai', vertexai_model: 'gemini-4-carbon', vertexai_auth_mode: 'express',
-            reverse_proxy: '', stream_openai: true, function_calling: true, extensions: { SPreset: { OutputPreprocessing: { enabled: true, consumeToolCalls: true, script: 'test' } } } });
-        window.normalizeSPresetOutputPreprocessing = settings => settings;
-        window.validateSPresetOutputPreprocessing = () => ({ valid: true });
-        window.wrapSPresetOutputGenerator = generator => async function* () {
-            for await (const packet of generator()) {
-                if (!packet.toolCalls.length) throw new Error('Original tool packet missing');
-                yield { ...packet, text: 'formatted synthetic prose', toolCalls: [] };
+for (const [mode, expected, expectedClaims] of [
+    ['ok', ['formatted synthetic prose', [{ text: 'formatted synthetic prose' }]], 1],
+    ['missing', ['needs-tool', expect.stringContaining('已暂停工具执行'), 'needs-tool'], 0],
+    ['error', ['needs-tool', expect.stringContaining('已暂停工具执行'), 'needs-tool'], 0],
+]) {
+    test(`background preset consumes before tool execution or pauses safely (${mode})`, async ({ page }) => {
+        const parts = [{ functionCall: { name: 'format_only', args: { body: 'synthetic prose' } } }];
+        let starts = 0;
+        let claims = 0;
+        await page.route(/\/chat-completions\/(?:generation-jobs|generate\?backgroundJob=)/, route => {
+            const path = new URL(route.request().url()).pathname;
+            if (path.endsWith('/generation-jobs')) return route.fulfill({ status: 201, json: { id: 'preset-test', chatCompletionStart: true } });
+            if (path.endsWith('/generate')) { starts++; return route.fulfill({ status: 202 }); }
+            if (path.endsWith('/result')) {
+                const frame = { candidates: [{ content: { parts }, finishReason: 'STOP' }] };
+                return route.fulfill({ contentType: 'text/event-stream', body: ':data: keepalive\r\ndata: ' + JSON.stringify(frame) + '\n\r\n' });
             }
-        };
-        const reply = await sendOpenAIRequest('normal', [{ role: 'user', content: 'test' }], new AbortController().signal,
-            { background: { type: 'normal', canPerformToolCalls: true } });
-        return [reply.choices[0].message.content, reply.responseContent.parts];
+            if (path.endsWith('/claim')) { claims++; return route.fulfill({ status: 204 }); }
+            return route.fulfill({ json: { state: 'ready', stream: true, source: 'vertexai', model: 'gemini-4-carbon' } });
+        });
+        await testSetup.awaitST({ page });
+        await page.waitForFunction(async () => {
+            const { eventSource, event_types } = await import('./scripts/events.js');
+            return eventSource.autoFireLastArgs.has(event_types.APP_READY);
+        });
+        const result = await page.evaluate(async mode => {
+            const core = await import('./script.js');
+            const { oai_settings, sendOpenAIRequest } = await import('./scripts/openai.js');
+            await core.newAssistantChat({ temporary: true });
+            core.changeMainAPI('openai');
+            Object.assign(oai_settings, { chat_completion_source: 'vertexai', vertexai_model: 'gemini-4-carbon', vertexai_auth_mode: 'express',
+                reverse_proxy: '', stream_openai: true, function_calling: true, extensions: { SPreset: { OutputPreprocessing: { enabled: true, consumeToolCalls: true, script: 'test' } } } });
+            window.normalizeSPresetOutputPreprocessing = settings => settings;
+            window.validateSPresetOutputPreprocessing = () => ({ valid: true });
+            window.wrapSPresetOutputGenerator = generator => async function* () {
+                for await (const packet of generator()) {
+                    if (!packet.toolCalls.length) throw new Error('Original tool packet missing');
+                    yield { ...packet, text: 'formatted synthetic prose', toolCalls: [] };
+                }
+            };
+            if (mode === 'missing') delete window.wrapSPresetOutputGenerator;
+            if (mode === 'error') window.wrapSPresetOutputGenerator = () => async function* () {
+                throw new Error('formatter failed');
+            };
+            let reply;
+            try {
+                reply = await sendOpenAIRequest('normal', [{ role: 'user', content: 'test' }], new AbortController().signal,
+                    { background: { type: 'normal', canPerformToolCalls: true } });
+            } catch (error) {
+                const { getCurrentUserHandle } = await import('./scripts/user.js');
+                const key = 'linpeak.vertex.job.' + getCurrentUserHandle();
+                const job = JSON.parse(localStorage.getItem(key));
+                window.dispatchEvent(new Event('online'));
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                return [job.phase, error.message, JSON.parse(localStorage.getItem(key)).phase];
+            }
+            return [reply.choices[0].message.content, reply.responseContent.parts];
+        }, mode);
+        expect(result).toEqual(expected);
+        expect([starts, claims]).toEqual([1, expectedClaims]);
     });
-    expect(result).toEqual(['formatted synthetic prose', [{ text: 'formatted synthetic prose' }]]);
-    expect([starts, claims]).toEqual([1, 1]);
-});
+}
 
 for (const switched of [false, true]) {
     test(`Carbon task reconnects after reload and executes its tool once (connection switched: ${switched})`, async ({ page, context }) => {

@@ -6,7 +6,7 @@ import { chatCompletionStream, getStreamingReply, oai_settings } from './openai.
 import { resolveSecretKey, secret_state } from './secrets.js';
 import { getTextGenServer } from './textgen-settings.js';
 import { getCurrentUserHandle } from './user.js';
-import { getStringHash, uuidv4 } from './utils.js';
+import { copyText, getStringHash, uuidv4 } from './utils.js';
 import { isMobile } from './RossAscends-mods.js';
 import { eventSource, event_types } from './events.js';
 import { ToolManager } from './tool-calling.js';
@@ -229,6 +229,7 @@ async function decodeResult(response, bytes, job) {
     const choices = [];
     const state = { reasoning: '', images: [], signature: '', toolSignatures: {} };
     let finished = false;
+    let googleReason = '';
     const reader = parser.readable.getReader();
     try {
         for (;;) {
@@ -262,7 +263,10 @@ async function decodeResult(response, bytes, job) {
                 continue;
             }
             const candidate = data.candidates?.[0];
-            if (candidate?.finishReason) finished = true;
+            if (candidate?.finishReason && candidate.finishReason !== 'FINISH_REASON_UNSPECIFIED') {
+                finished = true;
+                googleReason = candidate.finishReason;
+            }
             for (const part of candidate?.content?.parts || []) {
                 const previous = parts.at(-1);
                 if (typeof part.text === 'string' && typeof previous?.text === 'string'
@@ -300,7 +304,10 @@ async function decodeResult(response, bytes, job) {
         result[streamDetails] = state;
         return result;
     }
-    if (!finished || !parts.length) throw new Error(t`The provider returned an incomplete reply.`);
+    if (!finished || !parts.length || parts.some(part => part.functionCall &&
+        (googleReason !== 'STOP' || part.functionCall.willContinue || part.functionCall.partialArgs))) {
+        throw new Error(t`The provider returned an incomplete reply.`);
+    }
     const content = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('');
     return { choices: [{ message: { content } }], responseContent: { parts } };
 }
@@ -313,18 +320,24 @@ function outputPresetKey() {
 // A detached stream has no live StreamingProcessor for SPreset to wrap. Replay the
 // complete frames through the installed preset's own formatter before dispatching tools.
 async function applyOutputPreset(data, bytes, job) {
-    if (job.outputPreset == null || job.outputPreset !== outputPresetKey() || !isOriginalConnection(job)) return data;
+    if (job.outputPreset == null) return data;
+    const requiresFormatting = job.consumeTools !== false && (ToolManager.getToolCallsFromData(data, true) || []).length > 0;
+    function unavailable() {
+        if (requiresFormatting) throw new Error('输出预设暂不可用。已保留回复，未执行工具。');
+        return data;
+    }
+    if (job.outputPreset !== outputPresetKey() || !isOriginalConnection(job)) return unavailable();
     const preset = globalThis;
     const settings = preset.normalizeSPresetOutputPreprocessing?.(oai_settings.extensions.SPreset.OutputPreprocessing);
-    if (!settings?.enabled || !preset.validateSPresetOutputPreprocessing?.(settings.script)?.valid) return data;
+    if (!settings?.enabled || !preset.validateSPresetOutputPreprocessing?.(settings.script)?.valid) return unavailable();
     if (!job.stream) {
-        return settings.consumeToolCalls ? await preset.consumeSPresetToolCallsFromResponse?.(data, settings) || data : data;
+        return settings.consumeToolCalls ? await preset.consumeSPresetToolCallsFromResponse?.(data, settings) || unavailable() : data;
     }
-    if (!preset.wrapSPresetOutputGenerator || !Array.isArray(data.choices)) return data;
+    if (!preset.wrapSPresetOutputGenerator || !Array.isArray(data.choices)) return unavailable();
     const packets = chatCompletionStream(new Response(bytes), new EventSourceStream(), data.choices.length > 1);
     let last;
     for await (const packet of preset.wrapSPresetOutputGenerator(packets, settings)()) last = packet;
-    if (!last) return data;
+    if (!last) return unavailable();
     const originalText = data.choices[0]?.message?.content;
     const consumed = settings.consumeToolCalls && !last.toolCalls?.length;
     for (const [index, choice] of data.choices.entries()) {
@@ -353,7 +366,8 @@ async function result(job, forDelivery = false) {
     const data = await decodeResult(res, bytes, job);
     if (forDelivery && matches(job)) {
         try { return await applyOutputPreset(data, bytes, job); } catch (error) {
-            console.warn('Background output preset failed:', error.name);
+            update(job, 'needs-tool');
+            throw new Error('输出预设处理失败。已暂停工具执行，请查看任务副本。', { cause: error });
         }
     }
     return data;
@@ -410,7 +424,7 @@ async function receive(job) {
     }
     let data;
     try { data = await result(job, true); } catch (error) {
-        if (error.name !== 'AbortError') update(job, 'expired');
+        if (error.name !== 'AbortError' && job.phase !== 'needs-tool') update(job, 'expired');
         throw error;
     }
     if (!matches(job)) throw new Error(t`Open the original chat to receive this reply.`);
@@ -454,6 +468,7 @@ export async function runVertexJob(payload, options, signal) {
     const job = { ...origin, outputPreset: origin.mainApi === 'openai' ? outputPresetKey() : null, source: payload.chat_completion_source || origin.source,
         model: payload.model || payload.models?.join(', ') || origin.model, textGenType: payload.api_type,
         stream: !!(payload.stream ?? payload.streaming), started: Date.now(), phase: 'waiting' };
+    job.consumeTools = !!oai_settings.extensions?.SPreset?.OutputPreprocessing?.consumeToolCalls;
     job.target = makeTarget(job);
     const previous = pending();
     if (['delivered', 'expired', 'saved', 'stored'].includes(previous?.phase)) {
@@ -495,7 +510,9 @@ export async function runVertexJob(payload, options, signal) {
 function handleError(job, error) {
     if (error.name === 'AbortError') return;
     if (error.status === 404 || error.status === 400 || error.status === 429) update(job, 'expired');
-    const message = error.status === 404 ? t`Task expired or Termux restarted.` : error.message;
+    const message = error.status === 404 ? t`Task expired or Termux restarted.`
+        : error.status === 429 && !job.id ? '后台任务暂时已满，请在“任务与恢复”中检查运行中的任务和已保存副本。请求尚未提交给模型。'
+            : error.message;
     status(message);
     if (!job.id) toastr.error(message);
     controls();
@@ -518,7 +535,19 @@ async function view(job) {
     field.className = 'wide100p';
     field.rows = 15;
     field.value = JSON.stringify(data.responseContent || data, null, 2);
-    await new Popup(field, POPUP_TYPE.TEXT).show();
+    const panel = document.createElement('section');
+    const copy = document.createElement('button');
+    copy.className = 'menu_button';
+    copy.type = 'button';
+    copy.textContent = '复制正文或工具参数';
+    copy.onclick = () => copyText(data.mes || data.choices?.[0]?.message?.content || data.raw || field.value);
+    if (data.interrupted) {
+        const note = document.createElement('p');
+        note.textContent = '连接中断，下方是已收到的原始片段。未执行工具，也不会自动续发。';
+        panel.append(note);
+    }
+    panel.append(field, copy);
+    await new Popup(panel, POPUP_TYPE.TEXT).show();
 }
 
 export function initVertexJobs(applyRecovered) {
@@ -542,7 +571,7 @@ export function initVertexJobs(applyRecovered) {
         status('');
         controls();
     };
-    async function reconnect(manual = false) {
+    async function reconnect(manual = false, retryFormatting = false) {
         wake?.();
         const job = pending();
         if (job?.resultExpiresAt <= Date.now() && ['claimed', 'delivered', 'needs-tool'].includes(job.phase)) update(job, job.saved ? 'saved' : 'expired');
@@ -561,9 +590,16 @@ export function initVertexJobs(applyRecovered) {
             if (manual) { localStorage.removeItem(key()); controls(); }
             return;
         }
-        if (job.phase === 'needs-tool' && manual) {
-            await view(job).catch(error => handleError(job, error));
-            return;
+        if (job.phase === 'needs-tool') {
+            if (!retryFormatting) {
+                if (manual) await view(job).catch(error => handleError(job, error));
+                return;
+            }
+            if (!matches(job) || !isOriginalConnection(job) || (job.outputPreset != null && job.outputPreset !== outputPresetKey())) {
+                toastr.warning('请先切回原聊天、连接和输出预设。');
+                return;
+            }
+            update(job, 'waiting');
         }
         if (job.phase === 'claimed' || job.phase === 'delivered') {
             status(t`Reply picked up. Saved copy available.`);
@@ -610,6 +646,50 @@ export function initVertexJobs(applyRecovered) {
     }
     element('vertex_job_open').onclick = () => reconnect(true);
     element('linpeak_transfer').onclick = async () => (await import('./chat-transfer.js')).transferChat();
+    element('linpeak_tasks').onclick = async () => {
+        const panel = document.createElement('section');
+        const draw = async () => {
+            const list = await (await checked(await fetch(api, { cache: 'no-store', signal: AbortSignal.timeout(15000) }))).json();
+            panel.replaceChildren();
+            const title = document.createElement('h3');
+            title.textContent = list.length ? '后台任务与恢复副本' : '没有待处理的任务';
+            panel.append(title);
+            for (const row of list) {
+                const item = document.createElement('article');
+                const line = document.createElement('p');
+                const phase = { reserved: '等待提交', running: '正在生成', saving: '正在保存', ready: '已接收', claimed: '已领取', failed: '中断', conflict: '恢复副本' };
+                line.textContent = [phase[row.state] || row.state, row.model, row.saved && '已保存', row.started && new Date(row.started).toLocaleString(),
+                    row.firstMs != null && '首包 ' + row.firstMs + ' ms', row.lastMs != null && '末包 ' + row.lastMs + ' ms', row.bytes && row.bytes + ' B'].filter(Boolean).join(' · ');
+                item.append(line);
+                const add = (label, action) => {
+                    const b = document.createElement('button');
+                    b.className = 'menu_button';
+                    b.type = 'button';
+                    b.textContent = label;
+                    b.style.minHeight = '44px';
+                    b.onclick = async () => {
+                        b.disabled = true;
+                        try { await action(); } catch (error) { toastr.error(error.message); } finally { b.disabled = false; }
+                    };
+                    item.append(b);
+                };
+                if (['ready', 'claimed', 'conflict'].includes(row.state)) add('查看与复制', () => view(row));
+                if (!active && row.id === pending()?.id && row.state === 'ready') add('按原预设领取', () => reconnect(true, true));
+                if (['ready', 'claimed', 'conflict', 'failed'].includes(row.state) && active?.id !== row.id) add('移除副本', async () => {
+                    if (!await Popup.show.confirm('移除这条任务副本？', '未写入聊天的内容将无法恢复。')) return;
+                    await checked(await fetch(url(row), { method: 'DELETE', headers: getRequestHeaders() }));
+                    if (pending()?.id === row.id) localStorage.removeItem(key());
+                    controls();
+                    await draw();
+                });
+                panel.append(item);
+            }
+        };
+        try {
+            await draw();
+            await new Popup(panel, POPUP_TYPE.TEXT, '', { okButton: '关闭', leftAlign: true, allowVerticalScrolling: true }).show();
+        } catch (error) { toastr.error(error.message); }
+    };
     for (const event of [event_types.APP_READY, event_types.CHAT_CHANGED, event_types.CHATCOMPLETION_MODEL_CHANGED]) {
         eventSource.on(event, () => { if (!document.hidden) void reconnect(); });
     }

@@ -16,6 +16,7 @@ usage() {
 SillyTavern Vertex 手机管理
   st                 首次安装并启动；已安装时显示菜单
   st start           启动（Ctrl+C 停止）
+  st keep-awake auto 仅在后台生成任务运行时请求唤醒锁
   st keep-awake on   让本安装在酒馆运行期间持有 Termux 唤醒锁
   st keep-awake off  下次启动时不代管唤醒锁
   st update          备份后更新源码和依赖，不自动启动
@@ -179,9 +180,10 @@ set_keep_awake() {
     assert_checkout
     local flag="$ST_DIR/.git/termux-keep-awake"
     case "${1:-}" in
+        auto) printf '%s\n' auto > "$flag"; info '下次启动起，仅在后台生成和保存期间请求唤醒锁。' ;;
         on) : > "$flag"; info '下次启动起，酒馆运行期间持有 Termux 唤醒锁。' ;;
         off) rm -f -- "$flag"; info '下次启动起，由你自行管理 Termux 唤醒锁。' ;;
-        *) fail '用法：st keep-awake on 或 st keep-awake off' ;;
+        *) fail '用法：st keep-awake on、auto 或 off' ;;
     esac
 }
 
@@ -195,7 +197,11 @@ start_app() {
     info '只监听本机；保持 Termux 运行。生成中的请求不会由管理脚本自动重试。'
     (
         cd -- "$ST_DIR"
-        if [[ -f .git/termux-keep-awake ]]; then
+        unset LINPEAK_TASK_WAKELOCK
+        if [[ -f .git/termux-keep-awake && "$(cat .git/termux-keep-awake)" == auto ]]; then
+            export LINPEAK_TASK_WAKELOCK=1
+            info '按需保活已启用。只保护后台任务，空闲时系统仍可能暂停服务。'
+        elif [[ -f .git/termux-keep-awake ]]; then
             if command -v termux-wake-lock >/dev/null && command -v termux-wake-unlock >/dev/null && termux-wake-lock; then
                 trap 'termux-wake-unlock || info "请在 Termux 通知栏释放唤醒锁。"' EXIT
                 info '已请求锁屏保活，停止酒馆时自动释放。'

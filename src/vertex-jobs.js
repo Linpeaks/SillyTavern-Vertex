@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { createTaskWake } from './termux-generation-wake.js';
 import { prepareChatTarget, saveCompletedMessage, hasSavedMessage, recoveryFile, storeRecovery } from './generation-chat-storage.js';
 import { generationChatMessage } from './generation-chat-message.js';
 import { randomUUID } from 'node:crypto';
@@ -60,6 +62,8 @@ class GenerationJobResponse extends Writable {
     async forwardBody(body) { await pipeline(body, this); }
 
     _write(chunk, encoding, callback) {
+        this.lastMs = Date.now() - this.started;
+        this.firstMs ??= this.lastMs;
         if (this.bytes + chunk.length > maxBytes) return callback(new Error('Reply exceeded the 16 MiB recovery limit.'));
         if (this.inspectChunks) {
             this.observer ??= createVertexStreamObserver();
@@ -79,6 +83,7 @@ class GenerationJobResponse extends Writable {
 export function createGenerationJobsRouter(handlers) {
     const router = express.Router();
     const jobs = new Map();
+    const hold = createTaskWake();
     function expire(job, ms) {
         clearTimeout(job.timer);
         job.expiresAt = Date.now() + ms;
@@ -93,6 +98,32 @@ export function createGenerationJobsRouter(handlers) {
         res.set('Cache-Control', 'no-store');
         if (!req.user?.profile?.handle) return res.sendStatus(403);
         next();
+    });
+    router.get('/', async (req, res) => {
+        const list = new Map();
+        for (const job of jobs.values()) {
+            if (job.owner !== req.user.profile.handle) continue;
+            list.set(job.id, {
+                id: job.id, state: job.state, saved: !!job.saved, source: job.format?.source, model: job.format?.model,
+                mainApi: job.format?.mainApi, stream: job.format?.stream, textGenType: job.format?.textGenType,
+                started: job.sink?.started, firstMs: job.sink?.firstMs, lastMs: job.sink?.lastMs,
+                bytes: job.sink?.bytes || 0, expiresAt: job.expiresAt,
+            });
+        }
+        const root = req.user.directories?.root;
+        if (root) {
+            try {
+                const entries = await fs.promises.readdir(path.join(root, 'generation-recovery'), { withFileTypes: true });
+                for (const entry of entries) {
+                    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+                    const id = entry.name.slice(0, -5);
+                    if (recoveryFile(req.user.directories, id) && !list.has(id)) list.set(id, { id, state: 'conflict' });
+                }
+            } catch (error) {
+                if (error.code !== 'ENOENT') return res.sendStatus(500);
+            }
+        }
+        return res.json([...list.values()]);
     });
     router.post('/', (req, res) => {
         const owner = req.user.profile.handle;
@@ -144,12 +175,35 @@ export function createGenerationJobsRouter(handlers) {
             model: req.body.model || req.body.models?.join(', ') || job.target?.model, stream: !!(req.body.stream ?? req.body.streaming),
             textGenType: req.body.api_type, showThoughts: job.target?.showThoughts };
         const user = req.user;
+        const release = hold();
         sink.once('close', async () => {
+            try {
+                await finishJob();
+            } finally {
+                await release();
+            }
+        });
+        async function finishJob() {
             if (!sink.writableFinished) sink.socket.disconnect();
             else sink.socket.removeAllListeners();
             if (job.state !== 'running') return;
             job.state = sink.writableFinished ? 'ready' : 'failed';
-            if (job.state === 'failed') sink.blocks = [];
+            if (job.state === 'failed') {
+                // A disconnected tool turn is for inspection only. It must never become
+                // claimable, even if the last complete frame looks executable.
+                if (job.target && sink.bytes && sink.statusCode >= 200 && sink.statusCode < 300) {
+                    try {
+                        storeRecovery(user.directories, job.id, { api: format.source, model: format.model, interrupted: true,
+                            raw: Buffer.concat(sink.blocks, sink.bytes).toString('utf8') });
+                        job.file = recoveryFile(user.directories, job.id);
+                        job.state = 'conflict';
+                    } catch (error) {
+                        job.saveFailed = true;
+                        console.warn('Interrupted reply could not be written:', error.code || error.name);
+                    }
+                }
+                sink.blocks = [];
+            }
             if (job.target && job.state === 'ready' && sink.statusCode >= 200 && sink.statusCode < 300) {
                 job.state = 'saving';
                 const body = Buffer.concat(sink.blocks, sink.bytes);
@@ -177,8 +231,8 @@ export function createGenerationJobsRouter(handlers) {
                 }
             }
             expire(job, lifetime);
-        });
-        if (transport === 'openai') job.format = { source: format.source, model: format.model, stream: format.stream };
+        }
+        job.format = { mainApi: format.mainApi, source: format.source, model: format.model, stream: format.stream, textGenType: format.textGenType };
         res.sendStatus(202);
         Promise.resolve(handlers[transport](request, sink)).catch(() => sink.destroy());
     }
@@ -197,7 +251,7 @@ export function createGenerationJobsRouter(handlers) {
     router.get('/:id', (_req, res) => {
         const job = res.locals.job;
         const stats = job.sink?.observer?.summary();
-        res.json({ state: job.state, saved: !!job.saved, saveFailed: !!job.saveFailed, expiresAt: job.expiresAt, bytes: job.sink?.bytes || 0,
+        res.json({ state: job.state, saved: !!job.saved, saveFailed: !!job.saveFailed, expiresAt: job.expiresAt, bytes: job.sink?.bytes || 0, firstMs: job.sink?.firstMs, lastMs: job.sink?.lastMs,
             ...job.format, thought: !!stats?.thoughtParts, tool: !!stats?.toolParts, text: !!stats?.textParts });
     });
     router.get('/:id/result', (_req, res) => {

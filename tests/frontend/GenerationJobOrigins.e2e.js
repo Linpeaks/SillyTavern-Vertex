@@ -3,6 +3,10 @@ import { once } from 'node:events';
 import { test, expect } from '@playwright/test';
 import { testSetup } from './frontent-test-utils.js';
 
+// These cases share one server-side permanent Assistant and its active chat file.
+// Keep their writes independent without relaxing the production integrity check.
+test.describe.configure({ mode: 'default' });
+
 async function openTestChat(page) {
     await page.route('**/api/settings/get', async route => {
         const response = await route.fetch();
@@ -274,6 +278,8 @@ for (const [mode, evict] of [['closed', true], ['frozen', true], ['closed', fals
     const suspend = mode === 'closed' ? page => page.close() : (_, session) => session.send('Page.setWebLifecycleState', { state: 'frozen' });
     const clearCache = evict ? (request, url, headers) => request.delete(url, { headers }) : () => {};
     test(`a ${mode} page can read the saved reply (cache evicted: ${evict})`, async ({ page, context }) => {
+        // A closed page cannot release its own result in the shared afterEach.
+        let disposeResult;
         const calls = [];
         let complete;
         const provider = http.createServer(async (req, res) => {
@@ -309,6 +315,8 @@ for (const [mode, evict] of [['closed', true], ['frozen', true], ['closed', fals
             }, provider.address().port);
             await expect.poll(() => calls.length).toBe(1);
             const id = await page.evaluate(() => JSON.parse(localStorage.getItem('linpeak.vertex.job.default-user')).id);
+            const jobUrl = '/api/backends/chat-completions/generation-jobs/' + id;
+            disposeResult = () => context.request.delete(jobUrl, { headers: target.headers });
             const lifecycle = await context.newCDPSession(page);
             await suspend(page, lifecycle);
             complete();
@@ -318,7 +326,7 @@ for (const [mode, evict] of [['closed', true], ['frozen', true], ['closed', fals
             const rows = await load();
             expect(rows.at(-1)).toMatchObject({ mes: 'Saved overnight by the original model', extra: { api: 'custom', model: 'overnight' } });
             // Evict the same in-memory entry the one-hour timer drops. The chat file is independent.
-            await clearCache(context.request, '/api/backends/chat-completions/generation-jobs/' + id, target.headers);
+            await clearCache(context.request, jobUrl, target.headers);
             const next = await returnToChat(mode, page, context, lifecycle, target);
             try {
                 await expect(next.locator('#chat .mes_text').filter({ hasText: 'Saved overnight by the original model' })).toHaveCount(1);
@@ -331,6 +339,7 @@ for (const [mode, evict] of [['closed', true], ['frozen', true], ['closed', fals
         } finally {
             provider.closeAllConnections();
             await new Promise(resolve => provider.close(resolve));
+            await disposeResult?.();
         }
     });
 }

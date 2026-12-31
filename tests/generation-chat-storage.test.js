@@ -8,6 +8,7 @@ import express from 'express';
 import { beforeEach, afterEach, test, expect } from '@jest/globals';
 import { setConfigFilePath } from '../src/util.js';
 import { chatAnchor } from '../public/scripts/util/chat-anchor.js';
+import { createTaskWake } from '../src/termux-generation-wake.js';
 import { createGenerationJobsRouter } from '../src/vertex-jobs.js';
 
 setConfigFilePath(fileURLToPath(new URL('../default/config.yaml', import.meta.url)));
@@ -26,7 +27,12 @@ async function boot() {
     app.use(express.json(), (req, res, next) => { req.user = { profile: { handle: 'fixture' }, directories }; next(); });
     app.use(createGenerationJobsRouter({ openai: async (req, res) => {
         requests++;
-        await new Promise(resolve => { finish = resolve; });
+        const mode = await new Promise(resolve => { finish = resolve; });
+        if (mode === 'disconnect') {
+            res.write('data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"story","args":{"body":"retained"}}}]}}]}\n\n');
+            res.destroy(new Error('synthetic disconnect'));
+            return;
+        }
         res.send({ choices: [{ message: { content: 'completed while closed' } }] });
     } }).router);
     server = app.listen(0, '127.0.0.1');
@@ -55,6 +61,19 @@ async function start(group = false, regenerate = false) {
     expect((await fetch(url + '/' + id + '/start', post({ chat_completion_source: 'custom', model: 'original-model', stream: false }))).status).toBe(202);
     return { id, target, file, original };
 }
+
+test('a disconnected targeted job retains partial tool bytes without claiming or altering the chat', async () => {
+    const { id, file, original } = await start();
+    finish('disconnect');
+    const endpoint = url + '/' + id;
+    await waitFor(async () => (await (await fetch(endpoint)).json()).state === 'conflict');
+    const result = await (await fetch(endpoint + '/result')).json();
+    expect(result.interrupted).toBe(true);
+    expect(result.raw).toContain('retained');
+    expect((await fetch(endpoint + '/claim', post({ consumer: '00000000-0000-4000-8000-000000000001' }))).status).toBe(409);
+    expect(records(file)).toEqual(original);
+    expect(requests).toBe(1);
+});
 
 async function waitFor(test) {
     for (let i = 0; i < 150; i++) { if (await test()) return; await delay(10); }
@@ -91,6 +110,7 @@ test('a concurrent edit survives, and its recovery copy is readable after a rest
     await boot();
     expect(records(file)).toEqual(changed);
     expect((await (await fetch(url + '/' + id)).json()).state).toBe('conflict');
+    expect(await (await fetch(url)).json()).toEqual([{ id, state: 'conflict' }]);
     expect(await (await fetch(url + '/' + id + '/result')).json()).toMatchObject({ mes: 'completed while closed' });
     expect((await fetch(url + '/' + id, { method: 'DELETE' })).status).toBe(204);
     expect((await fetch(url + '/' + id)).status).toBe(404);
@@ -122,4 +142,27 @@ test('cancelling before upstream completion leaves the original file intact', as
     finish();
     await delay(30);
     expect(records(file)).toEqual(original);
+});
+
+test('task list reports timing and state, without prompt or response text', async () => {
+    const { id } = await start();
+    expect(await (await fetch(url)).json()).toMatchObject([{ id, state: 'running' }]);
+    finish();
+    await waitFor(async () => (await (await fetch(url)).json())[0].saved);
+    const list = await (await fetch(url)).json();
+    expect(list).toMatchObject([{ id, saved: true, firstMs: expect.any(Number), lastMs: expect.any(Number) }]);
+    expect(JSON.stringify(list)).not.toContain(prompt.mes);
+    expect(JSON.stringify(list)).not.toContain('completed while closed');
+});
+
+test('overlapping tasks release a shared opt-in wake lock once, including repeated cleanup', async () => {
+    const calls = [];
+    const acquire = createTaskWake(true, async name => calls.push(name));
+    const first = acquire();
+    const second = acquire();
+    await first();
+    await first();
+    expect(calls).toEqual(['termux-wake-lock']);
+    await second();
+    expect(calls).toEqual(['termux-wake-lock', 'termux-wake-unlock']);
 });

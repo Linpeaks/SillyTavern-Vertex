@@ -115,7 +115,7 @@
     "version": "1.19.1",
     "personalEdition": {
         "name": "Linpeak",
-        "version": "0.4.4"
+        "version": "0.5.0"
     },
     "scripts": {
         "init": "node src/server-init.js",

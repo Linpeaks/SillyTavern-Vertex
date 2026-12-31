@@ -118,6 +118,11 @@ run_manager start_app > "$test_root/start-awake" 2>&1
 : > "$test_root/wake-events"
 TEST_NODE_EXIT=42 must_fail start_app
 [[ "$(cat "$test_root/wake-events")" == $'termux-wake-lock\ntermux-wake-unlock' ]] || nope 'unpaired wake lock on error'
+run_manager main keep-awake auto
+: > "$test_root/wake-events"
+run_manager start_app > "$test_root/start-tasks" 2>&1
+[[ ! -s "$test_root/wake-events" && "$(cat "$app_dir/.git/termux-keep-awake")" == auto ]] || nope 'auto mode acquired a server-wide wake lock'
+pass 'task-only mode does not hold the server awake while idle'
 run_manager main keep-awake off
 : > "$test_root/wake-events"
 run_manager start_app > "$test_root/start-unmanaged" 2>&1
